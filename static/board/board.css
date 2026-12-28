@@ -141,11 +141,14 @@
 .board-row-label .badge { font-size: 9.5px; font-family: 'IBM Plex Mono', monospace; color: var(--ink-faint); flex-shrink: 0; }
 .board-row-label .add-sub {
   width: 16px; height: 16px; flex-shrink: 0; border-radius: 3px; display: flex; align-items: center; justify-content: center;
+  padding: 0; border: none; background: none; font-family: inherit;
   font-size: 12px; font-weight: 700; color: var(--ink-soft); opacity: 0; cursor: pointer;
 }
+.board-row-label.project .add-sub { opacity: 1; margin-right: -5px; font-size: 15px; }
+.board-row-label .add-sub:focus-visible { opacity: 1; }
 .board-row-label:hover .add-sub { opacity: 1; }
 .board-row-label .add-sub:hover { background: var(--line-strong); color: var(--ink); }
-.board-row-label .edit-project { flex-shrink: 0; padding: 3px 5px; border: none; border-radius: 3px; background: none; font-size: 14px; line-height: 1; color: var(--ink-soft); cursor: pointer; }
+.board-row-label .edit-project { flex-shrink: 0; margin: 0 -7px 0 -6px; padding: 3px 4px; border: none; border-radius: 3px; background: none; font-size: 14px; line-height: 1; color: var(--ink-soft); cursor: pointer; }
 .board-row-label .edit-project:hover { background: var(--line-strong); color: var(--ink); }
 .board-row-label .over-badge { flex-shrink: 0; padding: 4px; border: none; border-radius: 3px; background: none; font-size: 13px; line-height: 1; color: var(--risk); cursor: pointer; }
 .board-row-label .over-badge:hover { background: var(--line-strong); }

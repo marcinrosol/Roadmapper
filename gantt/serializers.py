@@ -54,7 +54,8 @@ class TaskTransitionSerializer(serializers.ModelSerializer):
 
 
 class TaskMarkerSerializer(serializers.ModelSerializer):
-    """Serializes a milestone/key-event/decision-point marker on a task."""
+    """Serializes a milestone/key-event/decision-point marker on a task, or on
+    the project itself when task is null."""
 
     class Meta:
         model = TaskMarker

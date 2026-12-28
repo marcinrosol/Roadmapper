@@ -193,6 +193,7 @@
   var dependsOnIndex = {}; // successor id -> [predecessor task ids]
   var transitionsFromIndex = {}; // from_task id -> [transition objects]
   var markersByTask = {}; // task id -> [marker objects]
+  var markersByProject = {}; // project id -> [markers on the project itself, not on a task]
   var projectById = {};
   var taskById = {};
   var focusedMarkerId = null;
@@ -219,9 +220,11 @@
       transitionsFromIndex[tr.from_task].push(tr);
     });
     markersByTask = {};
+    markersByProject = {};
     markers.forEach(function (m) {
-      markersByTask[m.task] = markersByTask[m.task] || [];
-      markersByTask[m.task].push(m);
+      var index = m.task ? markersByTask : markersByProject, key = m.task || m.project;
+      index[key] = index[key] || [];
+      index[key].push(m);
     });
   }
 
@@ -318,7 +321,8 @@
   function focusMarker(markerId) {
     var m = markers.filter(function (x) { return x.id === markerId; })[0];
     if (!m) return;
-    expandAncestorsOf(m.task);
+    if (m.task) expandAncestorsOf(m.task);
+    else state.expanded['p' + m.project] = true;
     focusedMarkerId = markerId;
     render();
     requestAnimationFrame(function () {
@@ -751,38 +755,26 @@
   // other render* function consumes. Applies the same "show if self or a
   // descendant matches, force-expand when filtering" logic as pushTaskRows,
   // but one level up for project rows: a project row is hidden entirely when
-  // filtering if none of its tasks match AND its own name/owner doesn't
+  // filtering if none of its tasks or markers match AND its own name/owner doesn't
   // match the search text (status-chip filters never match a project row
   // directly, hence the `state.statusFilter === 'all'` check on selfMatch).
   function buildRows() {
     var rows = [];
     var filtering = activeFilter();
-    if (state.view === 'portfolio') {
-      projects.forEach(function (p) {
-        var topTasks = tasks.filter(function (t) { return t.project === p.id && !t.parent; });
-        var matchingTop = filtering ? topTasks.filter(function (t) { return taskMatches(t) || hasMatchingDescendant(t.id); }) : topTasks;
-        if (filtering) {
-          var selfMatch = state.statusFilter === 'all' && projectMatches(p);
-          if (matchingTop.length === 0 && !selfMatch) return;
-        }
-        rows.push({ type: 'project', project: p });
-        var shouldExpand = state.expanded['p' + p.id] || (filtering && matchingTop.length > 0);
-        if (shouldExpand) {
-          pushTaskRows(rows, null, p, 0, filtering);
-        }
+    var inPortfolio = state.view === 'portfolio';
+    projects.forEach(function (p) {
+      if (!inPortfolio && p.id !== state.view) return;
+      var ownMarkers = markersByProject[p.id] || [];
+      if (filtering) ownMarkers = ownMarkers.filter(markerMatches);
+      var hasMatch = filtering && (ownMarkers.length > 0 || topLevelTasks(p.id).some(function (t) { return taskMatches(t) || hasMatchingDescendant(t.id); }));
+      if (inPortfolio && filtering && !hasMatch && !(state.statusFilter === 'all' && projectMatches(p))) return;
+      rows.push({ type: 'project', project: p });
+      if (!state.expanded['p' + p.id] && !hasMatch) return;
+      ownMarkers.slice().sort(markerDateCompare).forEach(function (m) {
+        rows.push({ type: 'marker', marker: m, project: p, depth: 0 });
       });
-    } else {
-      var project = projectById[state.view];
-      if (project) {
-        var topTasks = tasks.filter(function (t) { return t.project === project.id && !t.parent; });
-        var matchingTop = filtering ? topTasks.filter(function (t) { return taskMatches(t) || hasMatchingDescendant(t.id); }) : topTasks;
-        rows.push({ type: 'project', project: project });
-        var shouldExpand = state.expanded['p' + project.id] || (filtering && matchingTop.length > 0);
-        if (shouldExpand) {
-          pushTaskRows(rows, null, project, 0, filtering);
-        }
-      }
-    }
+      pushTaskRows(rows, null, p, 0, filtering);
+    });
     return rows;
   }
 
@@ -808,20 +800,22 @@
     syncHeaderScroll();
   }
 
+  // The task a marker is on, or else its project.
+  function markerOwner(m) { return m.task ? taskById[m.task] : projectById[m.project]; }
+  // Markers in the current view: every project's, or just the open one's.
+  function markersInView() {
+    return markers.filter(function (m) {
+      return markerOwner(m) && (state.view === 'portfolio' || m.project === state.view);
+    });
+  }
+
   // Numbers each milestone/key-event/decision-point independently within its own
   // type, in date order, scoped to the current view — shared by the timeline
   // overlay markers and the right-side panel so the same marker shows the same
   // number in both places.
   function computeMarkerNumbers() {
-    var scopeTaskIds = null;
-    if (state.view !== 'portfolio') {
-      scopeTaskIds = {};
-      tasks.forEach(function (t) { if (t.project === state.view) scopeTaskIds[t.id] = true; });
-    }
     var byType = {};
-    markers.filter(function (m) {
-      return (!scopeTaskIds || scopeTaskIds[m.task]) && taskById[m.task];
-    }).forEach(function (m) {
+    markersInView().forEach(function (m) {
       byType[m.marker_type] = byType[m.marker_type] || [];
       byType[m.marker_type].push(m);
     });
@@ -1014,14 +1008,7 @@
       if (sortSelect.value !== state.markerSort) sortSelect.value = state.markerSort;
       sortSelect.onchange = function () { state.markerSort = sortSelect.value; renderMarkersPanel(markerNumbers); };
     }
-    var scopeTaskIds = null;
-    if (state.view !== 'portfolio') {
-      scopeTaskIds = {};
-      tasks.forEach(function (t) { if (t.project === state.view) scopeTaskIds[t.id] = true; });
-    }
-    var items = markers.filter(function (m) {
-      return (!scopeTaskIds || scopeTaskIds[m.task]) && taskById[m.task];
-    });
+    var items = markersInView();
 
     list.innerHTML = '';
     if (!items.length) {
@@ -1033,18 +1020,17 @@
     }
 
     function buildCard(m) {
-      var t = taskById[m.task];
       var markerDef = MARKER_TYPES[m.marker_type];
       var card = document.createElement('div');
       card.className = 'board-marker-card' + (m.id === focusedMarkerId ? ' focused' : '');
       card.dataset.markerId = m.id;
       var sym = document.createElement('div'); sym.className = 'symbol';
-      sym.style.color = markerDef.color || projectColor(projectById[t.project]);
+      sym.style.color = markerDef.color || projectColor(projectById[m.project]);
       sym.textContent = markerDef.symbol;
       card.appendChild(sym);
       var meta = document.createElement('div'); meta.className = 'meta';
       var title = document.createElement('div'); title.className = 'title';
-      title.textContent = markerDef.label + ' ' + markerNumbers[m.id] + ' — ' + t.name;
+      title.textContent = markerDef.label + ' ' + markerNumbers[m.id] + ' — ' + markerOwner(m).name;
       meta.appendChild(title);
       var sub = document.createElement('div'); sub.className = 'sub';
       sub.textContent = fmtShort(parseDate(m.on_date));
@@ -1140,7 +1126,7 @@
         row.appendChild(chev);
         var sw = document.createElement('span'); sw.className = 'swatch'; sw.style.background = projectColor(r.project);
         row.appendChild(sw);
-        var nm = document.createElement('span'); nm.className = 'name'; nm.textContent = r.project.name;
+        var nm = document.createElement('span'); nm.className = 'name'; nm.textContent = nm.title = r.project.name;
         row.appendChild(nm);
         var overInProject = fundingWarnings(r.project.id);
         if (overInProject.length) row.appendChild(overBadge('⚠', 'Tasks add up to more than the funding of: ' + overInProject.map(function (w) { return w.name; }).join(', ') + '. Click to roll up.', function (at) { openRollUpPopup(overInProject, at); }));
@@ -1154,6 +1140,7 @@
           edit.title = 'Edit “' + r.project.name + '”'; edit.setAttribute('aria-label', edit.title);
           edit.onclick = function (e) { e.stopPropagation(); openProjectDrawer(r.project.id); };
           row.appendChild(edit);
+          row.appendChild(addButton(r.project.name, function (at) { openAddPopup(null, r.project, at); }));
         }
         row.onclick = function () { clickProject(r.project.id); };
       } else if (r.type === 'marker') {
@@ -1192,12 +1179,7 @@
         var over = moneyOver(r.task.id);
         if (over > 0) row.appendChild(overBadge('⚠', 'Subtasks add up to ' + fmtBudget(over) + ' more than this task\'s funding of ' + fmtBudget(ownFunding('task', r.task.id).amount) + '. Click to roll up.', function (at) { openRollUpPopup([taskWarning(r.task)], at); }));
         if (canEdit[r.project.id]) {
-          var addSub = document.createElement('span');
-          addSub.className = 'add-sub';
-          addSub.textContent = '+';
-          addSub.title = 'Add under “' + r.task.name + '”';
-          addSub.onclick = function (e) { e.stopPropagation(); openAddPopup(r.task, addSub.getBoundingClientRect()); };
-          row.appendChild(addSub);
+          row.appendChild(addButton(r.task.name, function (at) { openAddPopup(r.task, r.project, at); }));
         }
         row.onclick = function () { openTaskDrawer(r.task.id, r.project.id); };
       }
@@ -1210,6 +1192,15 @@
       fillAddProjectRow(addRow, false);
       inner.appendChild(addRow);
     }
+  }
+
+  // The "+" at the end of a row, for adding something under it.
+  function addButton(name, onClick) {
+    var el = document.createElement('button');
+    el.type = 'button'; el.className = 'add-sub'; el.textContent = '+';
+    el.title = 'Add under “' + name + '”'; el.setAttribute('aria-label', el.title);
+    el.onclick = function (e) { e.stopPropagation(); onClick(el.getBoundingClientRect()); };
+    return el;
   }
 
   // Clickable warning on a row. `onClick` gets the badge's position, to open a
@@ -1391,12 +1382,14 @@
       var top = i * ROW_H;
       if (r.type === 'project') {
         var s = projectDates(r.project);
-        if (!s) return; // no dates and no tasks, so nothing to draw
-        var bar = makeBar(projectColor(r.project), xFor(s.start), Math.max(xFor(s.end) - xFor(s.start), state.pxPerDay * 0.6), top, r.project.name, false, false, projectMoney(r.project.id));
-        bar.classList.add('rollup');
-        bar.onclick = function () { clickProject(r.project.id); };
-        inner.appendChild(bar);
-      } else if (r.type === 'task') { // marker rows stay blank here; the marker is on its task's bar
+        if (s) { // else it has no dates and no tasks, so no bar
+          var bar = makeBar(projectColor(r.project), xFor(s.start), Math.max(xFor(s.end) - xFor(s.start), state.pxPerDay * 0.6), top, r.project.name, false, false, projectMoney(r.project.id));
+          bar.classList.add('rollup');
+          bar.onclick = function () { clickProject(r.project.id); };
+          inner.appendChild(bar);
+        }
+        (markersByProject[r.project.id] || []).forEach(function (m) { drawMarker(m, r.project, top, false); });
+      } else if (r.type === 'task') { // marker rows stay blank here; the marker is on its task's or project's bar
         var t = r.task;
         var isCritTask = !!crit.taskIds[t.id];
         if (r.hasChildren) {
@@ -1613,7 +1606,7 @@
     setMoneyDraft(null); // drops unsaved changes from a form that was already open
     drawer.dataset.editing = formKey('task', taskId);
     var project = projectById[projectId];
-    var defaults = projectOwnDates(project) ? datesWithin(projectOwnDates(project), 14) : { start: TODAY, duration: 14 };
+    var defaults = defaultDatesInProject(project);
     var t = isNew
       ? { id: null, project: projectId, parent: presetParentId || null, name: '', assignee: null, start_date: fmtDate(defaults.start), end_date: fmtDate(addDays(defaults.start, defaults.duration)), duration: defaults.duration, status: 'on_track', budget: 0, funding_type: 'allocated' }
       : taskById[taskId];
@@ -2101,7 +2094,7 @@
       var descCount = descendantIds(t.id).length;
       delBtn.textContent = descCount ? 'Delete (+' + descCount + ' subtask' + (descCount === 1 ? '' : 's') + ')' : 'Delete';
       delBtn.onclick = function () {
-        openDeletePopup(t.name, descCount ? descCount + ' subtask' + (descCount === 1 ? '' : 's') : '', delBtn.getBoundingClientRect(), deleteTask);
+        openDeletePopup(t.name, descCount ? descCount + ' subtask' + (descCount === 1 ? '' : 's') + ' and everything on them' : '', delBtn.getBoundingClientRect(), deleteTask);
       };
       var deleteTask = function () {
         return Api.deleteTask(t.id).then(function () {
@@ -2279,11 +2272,11 @@
   }
 
   // Asks before deleting a project or task. `contents` says what goes with it,
-  // e.g. "3 subtasks" ('' if nothing).
+  // e.g. "3 subtasks and everything on them" ('' if nothing).
   function openDeletePopup(name, contents, at, onConfirm) {
     openConfirmPopup(at, {
       title: 'Delete “' + name + '”?',
-      hint: (contents ? 'This also deletes its ' + contents + ' and everything on them. ' : '') + 'It can\'t be undone.',
+      hint: (contents ? 'This also deletes its ' + contents + '. ' : '') + 'It can\'t be undone.',
       action: 'Delete',
       danger: true,
       onConfirm: onConfirm,
@@ -2350,6 +2343,13 @@
     dates.markerDate = clampDate(TODAY, range.start, range.end);
     return dates;
   }
+  // The same for something added straight under a project.
+  function defaultDatesInProject(p) {
+    var own = projectOwnDates(p), range = projectDates(p);
+    var dates = own ? datesWithin(own, 14) : { start: TODAY, duration: 14 };
+    dates.markerDate = range ? clampDate(TODAY, range.start, range.end) : TODAY;
+    return dates;
+  }
   function clampDate(d, lo, hi) { return d < lo ? lo : (d > hi ? hi : d); }
   // A start and duration of at most `days`, inside `range` and as close to today
   // as that allows.
@@ -2358,12 +2358,14 @@
     return { start: clampDate(TODAY, range.start, addDays(range.end, -duration)), duration: duration };
   }
 
-  // Popup for a task row's "+": a name and what kind of thing it is.
-  function openAddPopup(parent, at) {
-    var dates = defaultDatesUnder(parent);
+  // Popup for a row's "+": a name and what kind of thing it is. `parent` is the
+  // task to add it under, or null to add it straight under the project.
+  function openAddPopup(parent, project, at) {
+    var dates = parent ? defaultDatesUnder(parent) : defaultDatesInProject(project);
+    var parentId = parent ? parent.id : null;
     openPopup(at, {
-      title: 'Add under “' + parent.name + '”',
-      types: [['task', 'Task', '▬', projectColor(projectById[parent.project])]].concat(markerTypeOptions()),
+      title: 'Add under “' + (parent || project).name + '”',
+      types: [['task', 'Task', '▬', projectColor(project)]].concat(markerTypeOptions()),
       type: 'task',
       nameRequired: true,
       submitLabel: 'Add',
@@ -2374,12 +2376,13 @@
       },
       onSubmit: function (v) {
         var create = v.type === 'task'
-          ? Api.createTask({ project: parent.project, parent: parent.id, name: v.name, start_date: fmtDate(dates.start), duration: dates.duration })
+          ? Api.createTask({ project: project.id, parent: parentId, name: v.name, start_date: fmtDate(dates.start), duration: dates.duration })
               .then(function (task) { tasks.push(task); focusedTaskId = task.id; return '[data-task-id="' + task.id + '"]'; })
-          : Api.createMarker({ project: parent.project, task: parent.id, marker_type: v.type, on_date: fmtDate(dates.markerDate), description: v.name })
+          : Api.createMarker({ project: project.id, task: parentId, marker_type: v.type, on_date: fmtDate(dates.markerDate), description: v.name })
               .then(function (m) { markers.push(m); focusedMarkerId = m.id; return '[data-marker-id="' + m.id + '"]'; });
         return create.then(function (selector) {
-          if (v.type === 'task') { state.expanded[parent.id] = true; state.collapseLevel = null; }
+          // A task's markers show without expanding it; a project's rows don't.
+          if (!parent || v.type === 'task') { state.expanded[parent ? parent.id : 'p' + project.id] = true; state.collapseLevel = null; }
           rebuildIndexes();
           computeRange();
           render();
@@ -2389,7 +2392,7 @@
       },
       extras: [{ label: 'More options…', onClick: function (v) {
         closePopup();
-        openTaskDrawer(null, parent.project, parent.id);
+        openTaskDrawer(null, project.id, parentId);
         document.getElementById('bf-name').value = v.name;
       } }],
     });
@@ -2416,7 +2419,7 @@
     if (!canEdit[m.project]) return;
     function refresh() { rebuildIndexes(); computeRange(); render(); }
     openPopup(at, {
-      title: MARKER_TYPES[m.marker_type].label + ' on “' + taskById[m.task].name + '”',
+      title: MARKER_TYPES[m.marker_type].label + ' on “' + markerOwner(m).name + '”',
       name: m.description,
       types: markerTypeOptions(),
       type: m.marker_type,
@@ -2582,7 +2585,9 @@
       var delBtn = document.createElement('button'); delBtn.className = 'btn danger'; delBtn.textContent = 'Delete project';
       delBtn.onclick = function () {
         var taskCount = tasks.filter(function (t) { return t.project === p.id; }).length;
-        openDeletePopup(p.name, taskCount ? taskCount + ' task' + (taskCount === 1 ? '' : 's') : '', delBtn.getBoundingClientRect(), deleteProject);
+        var contents = taskCount ? taskCount + ' task' + (taskCount === 1 ? '' : 's') + ' and everything on them' : '';
+        if ((markersByProject[p.id] || []).length) contents += (contents ? ', and the project\'s own ' : '') + 'milestones, key events and decision points';
+        openDeletePopup(p.name, contents, delBtn.getBoundingClientRect(), deleteProject);
       };
       var deleteProject = function () {
         return Api.deleteProject(p.id).then(function () {

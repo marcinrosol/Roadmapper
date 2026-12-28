@@ -34,15 +34,19 @@ CSV_HEADERS = [
 ]
 
 
+def _marker_text(markers):
+    """Markers as one semicolon-separated display string."""
+    return "; ".join(
+        m.get_marker_type_display() + (f" ({m.description})" if m.description else "")
+        for m in markers
+    )
+
+
 def _task_row(task, include_project):
     """Build one CSV row for a task, joining its predecessors and markers
     into semicolon-separated display strings."""
     depends_on = "; ".join(
         link.predecessor.name for link in task.predecessor_links.all()
-    )
-    markers = "; ".join(
-        m.get_marker_type_display() + (f" ({m.description})" if m.description else "")
-        for m in task.markers.all()
     )
     row = [
         task.name,
@@ -53,7 +57,7 @@ def _task_row(task, include_project):
         task.get_status_display(),
         str(task.budget),
         task.get_funding_type_display(),
-        markers,
+        _marker_text(task.markers.all()),
         depends_on,
     ]
     if include_project:
@@ -61,8 +65,8 @@ def _task_row(task, include_project):
     return row
 
 
-def _project_row(project, include_project):
-    """CSV row for the dates and funding entered on a project itself."""
+def _project_row(project, markers, include_project):
+    """CSV row for the dates, funding and markers on a project itself."""
     row = [
         "(whole project)",
         "",
@@ -72,7 +76,7 @@ def _project_row(project, include_project):
         project.get_status_display(),
         str(project.own_budget),
         project.get_funding_type_display(),
-        "",
+        _marker_text(markers),
         "",
     ]
     if include_project:
@@ -82,12 +86,13 @@ def _project_row(project, include_project):
 
 def write_tasks_csv(response, tasks, include_project=True, projects=()):
     """Write tasks as CSV rows to a file-like response, e.g. an HttpResponse.
-    Any of `projects` with dates or funding of its own gets a row first."""
+    Any of `projects` with dates, funding or markers of its own gets a row first."""
     writer = csv.writer(response)
     writer.writerow(CSV_HEADERS if include_project else CSV_HEADERS[1:])
     for project in projects:
-        if project.start_date or project.own_budget:
-            writer.writerow(_project_row(project, include_project))
+        markers = project.task_markers.filter(task=None)
+        if project.start_date or project.own_budget or markers:
+            writer.writerow(_project_row(project, markers, include_project))
     for task in tasks:
         writer.writerow(_task_row(task, include_project))
 
@@ -249,6 +254,7 @@ def _import_one_project(user, pdata):
 
     # Full replace: cascades to this project's dependencies/transitions too.
     project.tasks.all().delete()
+    project.task_markers.all().delete()  # those on the project have no task to go with
 
     id_map = {}
     for tdata in pdata.get("tasks", []):
@@ -328,8 +334,9 @@ def _import_one_project(user, pdata):
             warnings.append("Skipped a transition referencing an unknown task.")
 
     for mdata in pdata.get("markers", []):
-        task_id = id_map.get(mdata.get("task"))
-        if task_id:
+        old_task = mdata.get("task")  # None: it's on the project itself
+        task_id = id_map.get(old_task)
+        if task_id or old_task is None:
             try:
                 TaskMarker.objects.create(
                     project=project,

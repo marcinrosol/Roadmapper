@@ -153,9 +153,10 @@ class TaskTransition(models.Model):
 
 
 class TaskMarker(models.Model):
-    """A milestone, key event, or decision point attached to an existing task and
-    anchored at a specific date. Rendered as a large indicator on top of that
-    task's bar, distinct from the task's own start/end dates."""
+    """A milestone, key event, or decision point on a specific date, attached to
+    a task or (with no task) directly to the project. Rendered as a large
+    indicator on top of that task's or project's bar, distinct from its own
+    start/end dates."""
 
     class MarkerType(models.TextChoices):
         MILESTONE = "milestone", "Milestone"
@@ -165,7 +166,14 @@ class TaskMarker(models.Model):
     project = models.ForeignKey(
         Project, on_delete=models.CASCADE, related_name="task_markers"
     )
-    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="markers")
+    task = models.ForeignKey(
+        Task,
+        null=True,
+        blank=True,
+        on_delete=models.CASCADE,
+        related_name="markers",
+        help_text="Leave empty to attach it to the project itself.",
+    )
     marker_type = models.CharField(max_length=20, choices=MarkerType.choices)
     on_date = models.DateField()
     description = models.CharField(max_length=255, blank=True)
@@ -174,4 +182,4 @@ class TaskMarker(models.Model):
         ordering = ["on_date"]
 
     def __str__(self):
-        return f"{self.get_marker_type_display()} on {self.task} ({self.on_date})"
+        return f"{self.get_marker_type_display()} on {self.task or self.project} ({self.on_date})"

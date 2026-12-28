@@ -290,6 +290,51 @@ class BoardExportImportTests(TestCase):
         self.assertEqual(body["created"], ["Original project"])
 
 
+class ProjectMarkerTests(TestCase):
+    """Markers attached to a project rather than to one of its tasks."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user("owner", password="pass12345")
+        self.project = Project.objects.create(name="Marked", owner=self.owner)
+        self.client.login(username="owner", password="pass12345")
+
+    def create(self):
+        return self.client.post(
+            "/api/markers/",
+            data={
+                "project": self.project.pk,
+                "task": None,
+                "marker_type": "milestone",
+                "on_date": "2026-07-15",
+                "description": "Launch",
+            },
+            content_type="application/json",
+        )
+
+    def test_create_without_a_task(self):
+        self.assertEqual(self.create().status_code, 201)
+        self.assertIsNone(self.project.task_markers.get().task)
+
+    def test_outsider_cannot_create_one(self):
+        User.objects.create_user("outsider", password="pass12345")
+        self.client.login(username="outsider", password="pass12345")
+        self.assertIn(self.create().status_code, (403, 404))
+        self.assertFalse(self.project.task_markers.exists())
+
+    def test_reimport_replaces_rather_than_duplicates(self):
+        self.create()
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        summary = import_board_data(self.owner, data)
+        self.assertEqual(summary["warnings"], [])
+        marker = self.project.task_markers.get()
+        self.assertEqual((marker.description, marker.task), ("Launch", None))
+
+    def test_csv_includes_it(self):
+        self.create()
+        response = self.client.get(f"/projects/{self.project.pk}/export.csv")
+        self.assertIn("Milestone (Launch)", response.content.decode())
+
+
 class TaskFundingTests(TestCase):
     """Each task's budget has one funding type; only obligated and allocated
     money counts toward the project's total budget."""
