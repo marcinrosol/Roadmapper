@@ -61,12 +61,17 @@ should already match the Docker Compose Postgres instance.
 | `ALLOWED_HOSTS` | Comma-separated hostnames Django will serve. |
 | `DATABASE_URL` | Postgres connection string, parsed by `django-environ`. |
 
-### 4. Migrate and create an admin user
+### 4. Migrate and create the test user
 
 ```bash
 python manage.py migrate
-python manage.py createsuperuser
+python manage.py create_test_user
 ```
+
+This creates a default admin login for local development: username `test`,
+password `test`. The command refuses to run when `DEBUG` is off. Never use this
+login on a deployed instance; create a real admin there with
+`python manage.py createsuperuser`.
 
 ### 5. (Optional) Seed demo data
 
@@ -75,7 +80,7 @@ projects (multi-level task hierarchies, budgets, dependencies, transitions,
 and all three marker types) so there's something to look at immediately:
 
 ```bash
-python manage.py seed_demo_data
+python manage.py seed_demo_data --owner test
 ```
 
 It only touches projects that don't already have tasks; pass `--force` to
@@ -87,7 +92,7 @@ wipe and reseed a project that does.
 python manage.py runserver
 ```
 
-Visit `http://127.0.0.1:8000/` and log in with the superuser you created.
+Visit `http://127.0.0.1:8000/` and log in with `test` / `test`.
 
 ## Project layout
 
