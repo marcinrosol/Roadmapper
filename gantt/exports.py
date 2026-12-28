@@ -13,6 +13,7 @@ from projects.models import Project
 from projects.permissions import user_can_edit_project
 
 from .models import Task, TaskDependency, TaskMarker, TaskTransition
+from .validators import funding_split_error
 
 User = get_user_model()
 
@@ -30,6 +31,9 @@ CSV_HEADERS = [
     "Progress %",
     "Budget",
     "Estimated Budget",
+    "Obligated %",
+    "Allocated %",
+    "Unfunded %",
     "Markers",
     "Depends On",
 ]
@@ -55,6 +59,10 @@ def _task_row(task, include_project):
         round((task.progress or 0) * 100),
         str(task.budget),
         str(task.estimated_budget),
+        *(
+            "" if pct is None else pct
+            for pct in (task.obligated_pct, task.allocated_pct, task.unfunded_pct)
+        ),
         markers,
         depends_on,
     ]
@@ -98,6 +106,8 @@ def build_project_export(project):
                 "progress": t.progress,
                 "budget": str(t.budget),
                 "estimated_budget": str(t.estimated_budget),
+                "obligated_pct": t.obligated_pct,
+                "allocated_pct": t.allocated_pct,
                 "status": t.status,
                 "task_type": t.task_type,
                 "assignee_username": t.assignee.username if t.assignee_id else None,
@@ -215,6 +225,14 @@ def _import_one_project(user, pdata):
                     f"Assignee '{username}' not found; task '{tdata.get('name')}' left unassigned."
                 )
         try:
+            # Absent in files exported before funding was tracked.
+            obligated, allocated = (
+                None if tdata.get(key) is None else int(tdata[key])
+                for key in ("obligated_pct", "allocated_pct")
+            )
+            funding_error = funding_split_error(obligated, allocated)
+            if funding_error:
+                raise ValueError(funding_error)
             task = Task.objects.create(
                 project=project,
                 name=tdata.get("name") or "Untitled task",
@@ -223,6 +241,8 @@ def _import_one_project(user, pdata):
                 progress=tdata.get("progress", 0),
                 budget=Decimal(str(tdata.get("budget") or 0)),
                 estimated_budget=Decimal(str(tdata.get("estimated_budget") or 0)),
+                obligated_pct=obligated,
+                allocated_pct=allocated,
                 status=tdata.get("status") or Task.Status.ON_TRACK,
                 task_type=tdata.get("task_type") or Task.TaskType.TASK,
                 assignee=assignee,

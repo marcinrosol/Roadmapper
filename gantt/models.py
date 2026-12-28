@@ -5,6 +5,7 @@ and point-in-time markers (milestones/key events/decision points)."""
 import datetime
 
 from django.conf import settings
+from django.core.validators import MaxValueValidator
 from django.db import models
 
 from projects.models import Project
@@ -47,6 +48,15 @@ class Task(models.Model):
         blank=True,
         help_text="Placeholder/ballpark budget, independent of the actual budget above.",
     )
+    # How the budget is funded, as whole percentages. Whatever is neither
+    # obligated nor allocated is unfunded. Both are null until someone sets the
+    # split, so "not recorded" stays distinct from "entirely unfunded".
+    obligated_pct = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MaxValueValidator(100)]
+    )
+    allocated_pct = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MaxValueValidator(100)]
+    )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.ON_TRACK
     )
@@ -69,6 +79,13 @@ class Task(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def unfunded_pct(self):
+        """The rest of the budget, or None if no funding split is recorded."""
+        if self.obligated_pct is None or self.allocated_pct is None:
+            return None
+        return 100 - self.obligated_pct - self.allocated_pct
 
     def save(self, *args, **kwargs):
         """Recompute end_date from start_date + duration on every save, so it
