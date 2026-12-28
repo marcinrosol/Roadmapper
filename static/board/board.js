@@ -505,6 +505,12 @@
 
   // Drill into a project's own view, defaulting its row to expanded the first time
   // (so tasks show immediately) while respecting a prior manual collapse/expand.
+  // Clicking a project's row or bar opens the project or, if it's already open,
+  // its edit form.
+  function clickProject(projectId) {
+    if (state.view !== projectId) enterProject(projectId);
+    else if (canEdit[projectId]) openProjectDrawer(projectId);
+  }
   function enterProject(projectId) {
     state.view = projectId;
     if (!(('p' + projectId) in state.expanded)) state.expanded['p' + projectId] = true;
@@ -1074,7 +1080,14 @@
         if (overInProject.length) row.appendChild(overBadge('Subtasks add up to more than the funding of: ' + overInProject.map(function (t) { return t.name; }).join(', ') + '. Click to roll up.', overInProject));
         var bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = fmtBudgetM(projectBudget(r.project.id));
         row.appendChild(bd);
-        row.onclick = function () { enterProject(r.project.id); };
+        if (canEdit[r.project.id]) {
+          var edit = document.createElement('button');
+          edit.type = 'button'; edit.className = 'edit-project'; edit.textContent = '✎';
+          edit.title = 'Edit “' + r.project.name + '”'; edit.setAttribute('aria-label', edit.title);
+          edit.onclick = function (e) { e.stopPropagation(); openProjectDrawer(r.project.id); };
+          row.appendChild(edit);
+        }
+        row.onclick = function () { clickProject(r.project.id); };
       } else if (r.type === 'marker') {
         var m = r.marker, def = MARKER_TYPES[m.marker_type];
         row.dataset.markerId = m.id;
@@ -1222,7 +1235,7 @@
       bg.style.backgroundSize = (state.pxPerDay * 7) + 'px 100%';
       bg.style.backgroundRepeat = 'repeat-x';
       if (r.type === 'project') {
-        bg.onclick = function () { enterProject(r.project.id); };
+        bg.onclick = function () { clickProject(r.project.id); };
       } else if (r.type === 'marker') {
         bg.onclick = function () { selectMarker(r.marker, bg); };
       } else {
@@ -1312,7 +1325,7 @@
         var s = projectStats(r.project.id);
         var bar = makeBar(projectColor(r.project), xFor(s.start), xFor(s.end) - xFor(s.start), top, r.project.name, false, false, projectMoney(r.project.id));
         bar.classList.add('rollup');
-        bar.onclick = function () { enterProject(r.project.id); };
+        bar.onclick = function () { clickProject(r.project.id); };
         inner.appendChild(bar);
       } else if (r.type === 'task') { // marker rows stay blank here; the marker is on its task's bar
         var t = r.task;
@@ -2116,6 +2129,41 @@
     document.addEventListener('mousedown', onPopupOutsideClick, true);
   }
 
+  // Asks before deleting a project, since that takes all its tasks with it.
+  // `onConfirm` does the deleting and returns a promise.
+  function openDeleteProjectPopup(p, at, onConfirm) {
+    closePopup();
+    var form = popup = document.createElement('form');
+    form.className = 'board-popup';
+    form.setAttribute('role', 'alertdialog');
+    form.setAttribute('aria-label', 'Delete project');
+    var title = document.createElement('div'); title.className = 'title'; title.textContent = 'Delete “' + p.name + '”?';
+    form.appendChild(title);
+    var taskCount = tasks.filter(function (t) { return t.project === p.id; }).length;
+    var hint = document.createElement('div'); hint.className = 'hint';
+    hint.textContent = (taskCount ? 'This also deletes its ' + taskCount + ' task' + (taskCount === 1 ? '' : 's') + ' and everything on them. ' : '') + 'It can\'t be undone.';
+    form.appendChild(hint);
+    var foot = document.createElement('div'); foot.className = 'foot';
+    var go = document.createElement('button'); go.type = 'submit'; go.className = 'btn danger'; go.textContent = 'Delete';
+    var cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn secondary'; cancel.textContent = 'Cancel'; cancel.onclick = closePopup;
+    foot.appendChild(go); foot.appendChild(cancel);
+    form.appendChild(foot);
+    var errorBox = document.createElement('div'); errorBox.className = 'board-error-text';
+    form.appendChild(errorBox);
+    form.onkeydown = function (e) { if (e.key === 'Escape') closePopup(); };
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      if (go.disabled) return;
+      go.disabled = true;
+      onConfirm().then(function () { if (popup === form) closePopup(); }, function (err) {
+        go.disabled = false;
+        errorBox.textContent = err.message;
+      });
+    };
+    placePopup(form, at);
+    cancel.focus(); // so a stray Enter doesn't delete
+  }
+
   // Confirms and then rolls up the given tasks: clears each one's own amount,
   // so it's simply the sum of its subtasks from then on. Totals don't change,
   // since they already used the subtasks wherever those exceeded the amount.
@@ -2345,8 +2393,9 @@
 
     if (!isNew) {
       var delBtn = document.createElement('button'); delBtn.className = 'btn danger'; delBtn.textContent = 'Delete project';
-      delBtn.onclick = function () {
-        Api.deleteProject(p.id).then(function () {
+      delBtn.onclick = function () { openDeleteProjectPopup(p, delBtn.getBoundingClientRect(), deleteProject); };
+      var deleteProject = function () {
+        return Api.deleteProject(p.id).then(function () {
           projects = projects.filter(function (x) { return x.id !== p.id; });
           tasks = tasks.filter(function (x) { return x.project !== p.id; });
           links = links.filter(function (l) { return l.project !== p.id; });
@@ -2357,7 +2406,7 @@
           computeRange();
           closeDrawer();
           render();
-        }).catch(function (err) { errorBox.textContent = err.message; });
+        });
       };
       foot.appendChild(delBtn);
     }
