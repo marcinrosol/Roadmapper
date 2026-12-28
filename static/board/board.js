@@ -1730,7 +1730,6 @@
         checkLine(moneyCheck, 'With this, ' + (parent ? 'subtasks' : 'tasks') + ' of “' + (parent || project).name + '” add up to ' + fmtBudget(used) + ' of its ' + fmtBudget(limit) +
           (spare < 0 ? ', which is ' + fmtBudget(-spare) + ' over.' : '.'), spare < 0);
       }
-      if (hasKids) moneyCheck.insertAdjacentHTML('beforeend', moneyTableHTML(total));
     }
     // Any change here also updates the totals of everything above this task.
     function onFundingChange() {
