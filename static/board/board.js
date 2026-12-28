@@ -1609,6 +1609,61 @@
       }).join('') + '</div>';
     return f;
   }
+  // Makes the type buttons of a fieldFunding `f` act on what's under a task or
+  // project while its own amount is blank, since all its money is down there:
+  // they show the type it all has (none if it's mixed), and picking another
+  // offers to switch everything. `under` is null if there's nothing under it, or
+  // { name, noun, ids() = every task under it, money() = what they add up to,
+  // refresh() = redo the form's checks }. Returns a function giving the type to
+  // use for the item itself. Must be called before adding other listeners to `f`.
+  function setUpFundingTypes(f, savedType, under) {
+    var amountInput = f.querySelector('#bf-budget');
+    function checked() { return f.querySelector('input[name="bf-funding"]:checked'); }
+    function type() { return checked() ? checked().value : savedType; }
+    function followsTasks() { return under && parseMoney(amountInput.value) === 0; }
+    function sync() {
+      var show = type();
+      if (followsTasks()) {
+        var money = under.money(), kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return money[k] > 0; });
+        if (!kinds.length) { // no money yet, so go by the types alone
+          kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return under.ids().some(function (id) { return taskById[id].funding_type === k; }); });
+        }
+        show = kinds.length === 1 ? kinds[0] : null;
+      }
+      Array.prototype.forEach.call(f.querySelectorAll('input[name="bf-funding"]'), function (el) { el.checked = el.value === show; });
+    }
+    f.addEventListener('input', function (e) {
+      if (e.target === amountInput || !followsTasks()) { sync(); return; }
+      e.stopImmediatePropagation(); // nothing about the item itself changed
+      openSwitchTypePopup(under, e.target.value, e.target.parentElement.getBoundingClientRect(), sync);
+    });
+    sync();
+    return type;
+  }
+  // Confirms and then gives every task under something the same funding type.
+  function openSwitchTypePopup(under, type, at, onClosed) {
+    var label = FUNDING_LABEL[type], money = under.money();
+    var changing = under.ids().filter(function (id) { return taskById[id].funding_type !== type; });
+    var moving = Object.keys(FUNDING_LABEL).filter(function (k) { return k !== type && money[k] > 0; });
+    openConfirmPopup(at, {
+      title: 'Switch all ' + under.noun + ' to ' + label + '?',
+      lines: moving.map(function (k) { return [FUNDING_LABEL[k] + ' → ' + label, fmtBudget(money[k])]; }),
+      hint: 'Changes ' + changing.length + ' task' + (changing.length === 1 ? '' : 's') + ' at every level under “' + under.name + '”, and saves right away.',
+      action: 'Switch all',
+      onClosed: onClosed,
+      onConfirm: function () {
+        var failure = null;
+        // Each save stands alone, so one failing doesn't hide the ones that worked.
+        return Promise.all(changing.map(function (id) {
+          return Api.updateTask(id, { funding_type: type }).then(function (saved) { Object.assign(taskById[id], saved); }, function (err) { failure = err; });
+        })).then(function () {
+          render();
+          under.refresh();
+          if (failure) throw failure;
+        });
+      },
+    });
+  }
   // One line of a live check under a field; `over` styles it as a warning.
   function checkLine(box, text, over) {
     var el = document.createElement('div'); el.textContent = (over ? '⚠ ' : '') + text;
@@ -1713,11 +1768,15 @@
     var moneyCheck = document.createElement('div'); moneyCheck.className = 'board-money-check';
     moneyCheck.setAttribute('aria-live', 'polite');
     body.appendChild(moneyCheck);
+    var fundingType = setUpFundingTypes(body.querySelector('.board-funding'), t.funding_type, hasKids && editable ? {
+      name: t.name, noun: 'subtasks', refresh: refreshMoneyCheck,
+      ids: function () { return descendantIds(t.id); }, money: function () { return subtaskMoney(t.id); },
+    } : null);
     function refreshMoneyCheck() {
       var amount = parseMoney(document.getElementById('bf-budget').value);
       moneyCheck.innerHTML = '';
       if (amount === null) return;
-      var type = body.querySelector('input[name="bf-funding"]:checked').value;
+      var type = fundingType();
       var below = hasKids ? subtaskMoney(t.id) : noMoney();
       if (hasKids) checkAgainstTasks(moneyCheck, amount, type, below, 'subtasks', editable && onFundingChange);
       var total = withOwnMoney(below, amount, type);
@@ -1736,7 +1795,7 @@
       var amount = parseMoney(document.getElementById('bf-budget').value);
       var parentVal = document.getElementById('bf-parent').value;
       setMoneyDraft(amount === null ? null : {
-        key: formKey('task', t.id), amount: amount, type: body.querySelector('input[name="bf-funding"]:checked').value,
+        key: formKey('task', t.id), amount: amount, type: fundingType(),
         project: projectId, parent: parentVal ? parseInt(parentVal, 10) : null,
         dates: isNew ? { start: parseDate(document.getElementById('bf-start').value || t.start_date), end: parseDate(document.getElementById('bf-end').value || t.end_date) } : null,
       });
@@ -2012,7 +2071,7 @@
         parent: parentVal ? parseInt(parentVal, 10) : null,
         assignee: assigneeVal ? parseInt(assigneeVal, 10) : null,
         budget: budget,
-        funding_type: body.querySelector('input[name="bf-funding"]:checked').value,
+        funding_type: fundingType(),
       };
       if (!hasKids) {
         var startEl = document.getElementById('bf-start');
@@ -2180,9 +2239,11 @@
   var popup = null;
   function closePopup() {
     if (!popup) return;
+    var closing = popup;
     popup.remove();
     popup = null;
     document.removeEventListener('mousedown', onPopupOutsideClick, true);
+    if (closing.onClosed) closing.onClosed();
   }
   function onPopupOutsideClick(e) { if (popup && !popup.contains(e.target)) closePopup(); }
 
@@ -2283,10 +2344,12 @@
   // Popup asking to confirm something. `o` has a title, an optional list of
   // `lines` ([label, value]), a hint, the text of the confirm button (`action`),
   // `danger` for something destructive, and `onConfirm`, which returns a promise;
-  // if that fails, the popup stays open with the error.
+  // if that fails, the popup stays open with the error. `onClosed` (optional)
+  // runs whenever it closes, confirmed or not.
   function openConfirmPopup(at, o) {
     closePopup();
     var form = popup = document.createElement('form');
+    form.onClosed = o.onClosed;
     form.className = 'board-popup';
     form.setAttribute('role', o.danger ? 'alertdialog' : 'dialog');
     form.setAttribute('aria-label', o.title);
@@ -2557,11 +2620,16 @@
     var moneyCheck = document.createElement('div'); moneyCheck.className = 'board-money-check';
     moneyCheck.setAttribute('aria-live', 'polite');
     body.appendChild(moneyCheck);
+    var fundingType = setUpFundingTypes(funding, p.funding_type, hasTasks ? {
+      name: p.name, noun: 'tasks', refresh: refreshMoneyCheck,
+      ids: function () { return tasks.filter(function (t) { return t.project === p.id; }).map(function (t) { return t.id; }); },
+      money: function () { return projectTasksMoney(p.id); },
+    } : null);
     function refreshMoneyCheck() {
       var amount = parseMoney(document.getElementById('bf-budget').value);
       moneyCheck.innerHTML = '';
       if (amount === null || !hasTasks) return;
-      var type = funding.querySelector('input[name="bf-funding"]:checked').value;
+      var type = fundingType();
       var below = projectTasksMoney(p.id);
       checkAgainstTasks(moneyCheck, amount, type, below, 'tasks', onFundingChange);
       moneyCheck.insertAdjacentHTML('beforeend', moneyTableHTML(withOwnMoney(below, amount, type)));
@@ -2570,7 +2638,7 @@
     function onFundingChange() {
       var amount = parseMoney(document.getElementById('bf-budget').value);
       setMoneyDraft(isNew || amount === null ? null : {
-        key: formKey('project', p.id), amount: amount, type: funding.querySelector('input[name="bf-funding"]:checked').value,
+        key: formKey('project', p.id), amount: amount, type: fundingType(),
       });
       refreshMoneyCheck();
     }
@@ -2622,7 +2690,7 @@
         start_date: startInput.value || null,
         end_date: endInput.value || null,
         own_budget: amount,
-        funding_type: funding.querySelector('input[name="bf-funding"]:checked').value,
+        funding_type: fundingType(),
       };
       var savePromise = isNew ? createProject(payload) : Api.updateProject(p.id, payload).then(function (saved) {
         Object.assign(p, saved);
