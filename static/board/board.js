@@ -422,21 +422,42 @@
   }
 
   // ---- Money ----
-  // Each leaf task has one amount (budget) with one funding type. Obligated +
-  // allocated is the total budget; unfunded money is on top of that.
+  // Any task can have an amount (budget) with one funding type. A task with
+  // subtasks counts what they add up to, plus whatever is left of its own
+  // amount under its own type; if they exceed it, only the subtasks count (and
+  // it's flagged, see moneyOver). So nothing is ever counted twice. Obligated +
+  // allocated is the total budget; unfunded money is on top of that. The
+  // server's Project.budget follows the same rule.
   var FUNDING_LABEL = { obligated: 'Obligated', allocated: 'Allocated', unfunded: 'Unfunded' };
-  // Dollars per funding type across a set of leaf tasks.
-  function moneyOf(leaves) {
-    var money = { obligated: 0, allocated: 0, unfunded: 0 };
-    leaves.forEach(function (t) { money[t.funding_type] += parseFloat(t.budget || 0); });
+  function noMoney() { return { obligated: 0, allocated: 0, unfunded: 0 }; }
+  function addMoney(a, b) { return { obligated: a.obligated + b.obligated, allocated: a.allocated + b.allocated, unfunded: a.unfunded + b.unfunded }; }
+  function allMoney(m) { return m.obligated + m.allocated + m.unfunded; }
+  function cents(n) { return Math.round(n * 100) / 100; } // drops floating-point dust before comparing
+  // What a task's subtasks add up to, plus the rest of its own amount.
+  function withOwnMoney(below, amount, type) {
+    var money = addMoney(below, noMoney());
+    money[type] += Math.max(cents(amount - allMoney(below)), 0);
     return money;
   }
-  function taskMoney(taskId) {
-    var ids = isLeaf(taskId) ? [taskId] : descendantIds(taskId).filter(isLeaf);
-    return moneyOf(ids.map(function (id) { return taskById[id]; }));
+  function subtaskMoney(taskId, depthGuard) {
+    return childrenOf(taskId).reduce(function (sum, k) { return addMoney(sum, taskMoney(k.id, depthGuard)); }, noMoney());
+  }
+  function taskMoney(taskId, depthGuard) {
+    depthGuard = depthGuard || 0;
+    var t = taskById[taskId];
+    var below = depthGuard > 20 ? noMoney() : subtaskMoney(taskId, depthGuard + 1);
+    return withOwnMoney(below, parseFloat(t.budget || 0), t.funding_type);
+  }
+  // How far a task's subtasks exceed its own amount (0 if they don't, or if it
+  // has no amount of its own to check against).
+  function moneyOver(taskId) {
+    var amount = parseFloat(taskById[taskId].budget || 0);
+    if (!amount || isLeaf(taskId)) return 0;
+    return Math.max(cents(allMoney(subtaskMoney(taskId)) - amount), 0);
   }
   function projectMoney(pid) {
-    return moneyOf(tasks.filter(function (t) { return t.project === pid && isLeaf(t.id); }));
+    return tasks.filter(function (t) { return t.project === pid && !t.parent; })
+      .reduce(function (sum, t) { return addMoney(sum, taskMoney(t.id)); }, noMoney());
   }
   function totalBudget(money) { return money.obligated + money.allocated; }
   function moneyText(money) {
@@ -854,7 +875,7 @@
         stat(doneish + ' / ' + leafAll.length, 'Tasks complete') +
         (filtering ? stat(tasks.filter(taskMatches).length + ' / ' + tasks.length, 'Matching filter') : '') +
         legendHTML() +
-        moneyHTML(moneyOf(tasks.filter(function (t) { return isLeaf(t.id); })));
+        moneyHTML(projects.reduce(function (sum, p) { return addMoney(sum, projectMoney(p.id)); }, noMoney()));
     } else {
       var p = projectById[state.view];
       if (!p) { el.innerHTML = ''; return; }
@@ -1041,6 +1062,9 @@
         row.appendChild(sw);
         var nm = document.createElement('span'); nm.className = 'name'; nm.textContent = r.project.name;
         row.appendChild(nm);
+        if (tasks.some(function (t) { return t.project === r.project.id && moneyOver(t.id) > 0; })) {
+          row.appendChild(overBadge('A task in this project has subtasks that add up to more than its funding.'));
+        }
         var bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = fmtBudgetM(projectBudget(r.project.id));
         row.appendChild(bd);
         row.onclick = function () { enterProject(r.project.id); };
@@ -1077,6 +1101,8 @@
         row.appendChild(sw2);
         var nm2 = document.createElement('span'); nm2.className = 'name task'; nm2.textContent = r.task.name;
         row.appendChild(nm2);
+        var over = moneyOver(r.task.id);
+        if (over > 0) row.appendChild(overBadge('Subtasks add up to ' + fmtBudget(over) + ' more than this task\'s funding of ' + fmtBudget(r.task.budget) + '.'));
         if (canEdit[r.project.id]) {
           var addSub = document.createElement('span');
           addSub.className = 'add-sub';
@@ -1096,6 +1122,13 @@
       fillAddProjectRow(addRow, false);
       inner.appendChild(addRow);
     }
+  }
+
+  function overBadge(message) {
+    var el = document.createElement('span');
+    el.className = 'over-badge'; el.textContent = '⚠'; el.title = message;
+    el.setAttribute('role', 'img'); el.setAttribute('aria-label', message);
+    return el;
   }
 
   // Height of the scrollable label/timeline content. Both panes must use the
@@ -1316,15 +1349,15 @@
 
   // Builds one Gantt bar element (used for both leaf task bars and
   // project/summary rollup bars), with a status-color strip along the top for
-  // leaf tasks and a text tag. If it has any money (see moneyOf), the bar shows
-  // how that's funded: solid = obligated, see-through = allocated, dashes =
-  // unfunded. Otherwise it's plain.
+  // leaf tasks and a text tag. If it has any money (see taskMoney), the bar shows
+  // how that's funded: solid = obligated, see-through = allocated, diagonal
+  // stripes = unfunded. Otherwise it's plain.
   function makeBar(color, left, width, top, label, showStatus, status, money) {
     var bar = document.createElement('div');
     bar.className = 'board-bar' + (status === 'complete' ? ' complete' : '');
     bar.style.left = left + 'px'; bar.style.width = width + 'px'; bar.style.top = (top + 9) + 'px';
-    var allMoney = money.obligated + money.allocated + money.unfunded;
-    if (allMoney > 0) {
+    var barTotal = allMoney(money);
+    if (barTotal > 0) {
       bar.classList.add('funded');
       bar.style.setProperty('--bar-color', color);
       bar.title = label + '\n' + moneyText(money);
@@ -1332,7 +1365,7 @@
         if (!money[kind]) return;
         var seg = document.createElement('div');
         seg.className = 'funding ' + kind;
-        seg.style.width = (money[kind] / allMoney * 100) + '%';
+        seg.style.width = (money[kind] / barTotal * 100) + '%';
         bar.appendChild(seg);
       });
     } else {
@@ -1442,10 +1475,9 @@
   // Opens the drawer as a create-or-edit form for a task (taskId null =
   // create; presetParentId pre-selects a parent when adding a subtask via
   // the "+" affordance on a row). Builds the whole form imperatively:
-  // name/assignee/parent fields, either editable schedule/budget
-  // fields (leaf task) or read-only calculated rollup summaries (summary
-  // task, since those values are derived — see taskRange/
-  // taskMoney/taskStatusRollup — not stored), a collapsible
+  // name/assignee/parent fields, schedule and status (editable for a leaf task,
+  // calculated from subtasks for a summary task — see taskRange/
+  // taskStatusRollup), funding with a live check of the sums, a collapsible
   // "Relationships" section (dependencies, transitions) for
   // existing tasks, and Save/Delete/Cancel buttons. Save writes the task
   // itself first, then reconciles both relationship lists against the server
@@ -1491,13 +1523,6 @@
         '<br><span style="font-size:11px;color:var(--ink-faint)">Calculated from its subtasks. Edit them individually to change these dates.</span></div>';
       body.appendChild(info);
 
-      var budgetInfo = document.createElement('div'); budgetInfo.className = 'board-field';
-      budgetInfo.innerHTML = '<label>Budget (calculated)</label>' +
-        '<div style="font-size:12.5px;color:var(--ink);padding:9px 10px;background:var(--paper);border:1px solid var(--line);border-radius:3px;line-height:1.5;">' +
-        moneyTableHTML(taskMoney(t.id)) +
-        '<span style="font-size:11px;color:var(--ink-faint)">Added up from its subtasks.</span></div>';
-      body.appendChild(budgetInfo);
-
     } else {
       var row2 = document.createElement('div'); row2.className = 'board-row2';
       row2.appendChild(fieldDate('Start', 'bf-start', t.start_date));
@@ -1505,9 +1530,46 @@
       body.appendChild(row2);
 
       body.appendChild(fieldSelect('Status', 'bf-status', t.status, [['on_track', 'On track'], ['at_risk', 'At risk'], ['complete', 'Complete']]));
-
-      body.appendChild(fieldFunding(t.budget, t.funding_type, projectColor(projectById[projectId])));
     }
+    body.appendChild(fieldFunding(t.budget, t.funding_type, projectColor(projectById[projectId])));
+    // Live check of the typed amount against this task's subtasks, and against
+    // the amount of the parent it's under.
+    var moneyCheck = document.createElement('div'); moneyCheck.className = 'board-money-check';
+    moneyCheck.setAttribute('aria-live', 'polite');
+    body.appendChild(moneyCheck);
+    function refreshMoneyCheck() {
+      var amount = parseMoney(document.getElementById('bf-budget').value);
+      moneyCheck.innerHTML = '';
+      if (amount === null) return;
+      var type = body.querySelector('input[name="bf-funding"]:checked').value;
+      function line(text, over) {
+        var el = document.createElement('div'); el.textContent = (over ? '⚠ ' : '') + text;
+        if (over) el.className = 'over';
+        moneyCheck.appendChild(el);
+      }
+      var below = hasKids ? subtaskMoney(t.id) : noMoney();
+      if (hasKids) {
+        var sum = allMoney(below), left = cents(amount - sum);
+        if (!amount) line('Blank, so this is the sum of its subtasks: ' + fmtBudget(sum) + '.');
+        else if (left === 0) line('✓ Matches its subtasks, which add up to ' + fmtBudget(sum) + '.');
+        else if (left > 0) line('Subtasks add up to ' + fmtBudget(sum) + '. The other ' + fmtBudget(left) + ' counts as ' + FUNDING_LABEL[type].toLowerCase() + '.');
+        else line('Subtasks add up to ' + fmtBudget(sum) + ', which is ' + fmtBudget(-left) + ' more than this. Totals use the subtasks.', true);
+      }
+      var total = withOwnMoney(below, amount, type);
+      var parent = taskById[document.getElementById('bf-parent').value];
+      if (parent && parseFloat(parent.budget || 0) > 0) {
+        var siblings = childrenOf(parent.id).filter(function (x) { return x.id !== t.id; });
+        var used = siblings.reduce(function (s, x) { return s + allMoney(taskMoney(x.id)); }, 0) + allMoney(total);
+        var spare = cents(parseFloat(parent.budget) - used);
+        line('With this, subtasks of “' + parent.name + '” add up to ' + fmtBudget(used) + ' of its ' + fmtBudget(parent.budget) +
+          (spare < 0 ? ', which is ' + fmtBudget(-spare) + ' over.' : '.'), spare < 0);
+      }
+      if (hasKids) moneyCheck.insertAdjacentHTML('beforeend', moneyTableHTML(total));
+    }
+    document.getElementById('bf-budget').addEventListener('input', refreshMoneyCheck);
+    document.getElementById('bf-parent').addEventListener('change', refreshMoneyCheck);
+    Array.prototype.forEach.call(body.querySelectorAll('input[name="bf-funding"]'), function (el) { el.addEventListener('change', refreshMoneyCheck); });
+    refreshMoneyCheck();
 
     // "Relationships" is a collapsible section (dependencies/
     // transitions) rather than always-open fields, since most tasks have none;
@@ -1761,8 +1823,8 @@
     var saveBtn = document.createElement('button'); saveBtn.className = 'btn'; saveBtn.textContent = 'Save';
     saveBtn.onclick = function () {
       errorBox.textContent = '';
-      var budget = hasKids ? null : parseMoney(document.getElementById('bf-budget').value);
-      if (!hasKids && budget === null) {
+      var budget = parseMoney(document.getElementById('bf-budget').value);
+      if (budget === null) {
         errorBox.textContent = 'Enter the funding amount as a number, like 25000, $25,000 or 25k.';
         document.getElementById('bf-budget').focus();
         return;
@@ -1774,6 +1836,8 @@
         name: document.getElementById('bf-name').value || 'Untitled task',
         parent: parentVal ? parseInt(parentVal, 10) : null,
         assignee: assigneeVal ? parseInt(assigneeVal, 10) : null,
+        budget: budget,
+        funding_type: body.querySelector('input[name="bf-funding"]:checked').value,
       };
       if (!hasKids) {
         var startEl = document.getElementById('bf-start');
@@ -1783,8 +1847,6 @@
         payload.start_date = startEl.value;
         payload.duration = Math.max(dayDiff(startDate, endDate), 0);
         payload.status = document.getElementById('bf-status').value;
-        payload.budget = budget;
-        payload.funding_type = body.querySelector('input[name="bf-funding"]:checked').value;
       }
 
       var savePromise = isNew ? Api.createTask(payload) : Api.updateTask(t.id, payload);

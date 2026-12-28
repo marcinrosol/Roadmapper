@@ -310,11 +310,27 @@ class TaskFundingTests(TestCase):
         )
 
     def test_total_budget_excludes_unfunded(self):
-        parent = self.add("Phase", 9999, "obligated")
+        parent = self.add("Phase", 0, "allocated")
         self.add("A", 100, "obligated", parent)
         self.add("B", 50, "allocated", parent)
         self.add("C", 25, "unfunded", parent)
         self.assertEqual(self.project.budget, 150)
+
+    def test_parent_amount_counts_only_what_subtasks_leave_over(self):
+        parent = self.add("Phase", 500, "allocated")
+        self.add("A", 100, "obligated", parent)
+        self.add("B", 25, "unfunded", parent)
+        self.assertEqual(self.project.budget, 475)  # 100 + the 375 left over
+
+        parent.funding_type = "unfunded"
+        parent.save()
+        self.assertEqual(self.project.budget, 100)
+
+    def test_subtasks_exceeding_parent_amount_are_not_double_counted(self):
+        phase = self.add("Phase", 0, "allocated")
+        parent = self.add("Step", 50, "allocated", phase)
+        self.add("A", 80, "obligated", parent)
+        self.assertEqual(self.project.budget, 80)
 
     def test_set_via_api(self):
         task = self.add("A", 100, "allocated")

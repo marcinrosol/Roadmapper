@@ -2,9 +2,10 @@
 gantt tasks belong to) and ProjectMembership (the join table that grants a
 user access to a project)."""
 
+from decimal import Decimal
+
 from django.conf import settings
 from django.db import models
-from django.db.models import Sum
 from django.urls import reverse
 
 
@@ -49,13 +50,29 @@ class Project(models.Model):
 
     @property
     def budget(self):
-        """Total budget: the obligated and allocated money of leaf tasks. Unfunded
-        amounts aren't part of it. Summary/parent tasks are excluded so their
-        (unused) own budget value doesn't double-count what their subtasks total."""
-        funded = self.tasks.filter(children__isnull=True).exclude(
-            funding_type="unfunded"
-        )
-        return funded.aggregate(total=Sum("budget"))["total"] or 0
+        """Total budget: obligated plus allocated money; unfunded isn't part of it.
+
+        Any task can have its own amount. A task with subtasks counts what they
+        add up to, plus whatever is left of its own amount under its own funding
+        type. If the subtasks exceed its amount, only the subtasks count. (Same
+        rule as taskMoney in board.js.)"""
+        children = {}
+        for task in self.tasks.only("parent_id", "budget", "funding_type"):
+            children.setdefault(task.parent_id, []).append(task)
+
+        def money(task):
+            """(funded, unfunded) amounts for a task and everything under it."""
+            funded = unfunded = Decimal(0)
+            for child in children.get(task.pk, []):
+                child_funded, child_unfunded = money(child)
+                funded += child_funded
+                unfunded += child_unfunded
+            rest = max(task.budget - funded - unfunded, Decimal(0))
+            if task.funding_type == "unfunded":
+                return funded, unfunded + rest
+            return funded + rest, unfunded
+
+        return sum((money(task)[0] for task in children.get(None, [])), Decimal(0))
 
 
 class ProjectMembership(models.Model):
