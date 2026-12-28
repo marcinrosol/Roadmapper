@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
-from projects.models import Project
+from projects.models import Project, project_dates_error
 from projects.permissions import user_can_edit_project
 
 from .models import Task, TaskDependency, TaskMarker, TaskTransition
@@ -61,10 +61,33 @@ def _task_row(task, include_project):
     return row
 
 
-def write_tasks_csv(response, tasks, include_project=True):
-    """Write tasks as CSV rows to a file-like response, e.g. an HttpResponse."""
+def _project_row(project, include_project):
+    """CSV row for the dates and funding entered on a project itself."""
+    row = [
+        "(whole project)",
+        "",
+        project.owner.username,
+        project.start_date.isoformat() if project.start_date else "",
+        project.end_date.isoformat() if project.end_date else "",
+        project.get_status_display(),
+        str(project.own_budget),
+        project.get_funding_type_display(),
+        "",
+        "",
+    ]
+    if include_project:
+        row.insert(0, project.name)
+    return row
+
+
+def write_tasks_csv(response, tasks, include_project=True, projects=()):
+    """Write tasks as CSV rows to a file-like response, e.g. an HttpResponse.
+    Any of `projects` with dates or funding of its own gets a row first."""
     writer = csv.writer(response)
     writer.writerow(CSV_HEADERS if include_project else CSV_HEADERS[1:])
+    for project in projects:
+        if project.start_date or project.own_budget:
+            writer.writerow(_project_row(project, include_project))
     for task in tasks:
         writer.writerow(_task_row(task, include_project))
 
@@ -84,7 +107,11 @@ def build_project_export(project):
         "name": project.name,
         "description": project.description,
         "status": project.status,
-        "budget": str(project.budget),
+        "start_date": project.start_date.isoformat() if project.start_date else None,
+        "end_date": project.end_date.isoformat() if project.end_date else None,
+        "budget": str(project.budget),  # the computed total; not read on import
+        "own_budget": str(project.own_budget),
+        "funding_type": project.funding_type,
         "color": project.color,
         "tasks": [
             {
@@ -196,6 +223,28 @@ def _import_one_project(user, pdata):
         project.status if project.pk else Project.Status.ACTIVE
     )
     project.color = pdata.get("color") or project.color or "#3C6E9E"
+    # Absent in files exported before projects had their own dates and funding,
+    # in which case an existing project keeps what it has.
+    try:
+        for field in ("start_date", "end_date"):
+            if field in pdata:
+                value = pdata[field]
+                setattr(
+                    project,
+                    field,
+                    datetime.date.fromisoformat(value) if value else None,
+                )
+        if "own_budget" in pdata:
+            project.own_budget = Decimal(str(pdata["own_budget"] or 0))
+        if pdata.get("funding_type"):
+            project.funding_type = pdata["funding_type"]
+            if project.funding_type not in Project.FundingType.values:
+                raise ValueError(f"unknown funding type '{project.funding_type}'")
+        error = project_dates_error(project.start_date, project.end_date)
+        if error:
+            raise ValueError(error)
+    except (TypeError, ValueError, InvalidOperation) as exc:
+        raise ValueError(f"Invalid data for project '{project.name}': {exc}")
     project.save()
 
     # Full replace: cascades to this project's dependencies/transitions too.

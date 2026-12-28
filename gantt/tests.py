@@ -332,6 +332,58 @@ class TaskFundingTests(TestCase):
         self.add("A", 80, "obligated", parent)
         self.assertEqual(self.project.budget, 80)
 
+    def test_project_amount_follows_the_same_rule(self):
+        self.project.own_budget = 500
+        self.project.save()
+        self.assertEqual(self.project.budget, 500)  # no tasks needed
+
+        self.add("A", 100, "obligated")
+        self.add("B", 25, "unfunded")
+        self.assertEqual(self.project.budget, 475)
+        self.project.funding_type = "unfunded"
+        self.assertEqual(self.project.budget, 100)
+
+        self.project.own_budget = 50  # exceeded by the tasks
+        self.assertEqual(self.project.budget, 100)
+
+    def test_project_dates_and_funding_survive_export_and_import(self):
+        self.project.start_date = datetime.date(2026, 7, 1)
+        self.project.end_date = datetime.date(2026, 9, 1)
+        self.project.own_budget = 500
+        self.project.funding_type = "obligated"
+        self.project.save()
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        exported = data["projects"][0]
+
+        del exported["id"]  # so it's imported as a new project
+        import_board_data(self.owner, data)
+        copy = Project.objects.exclude(pk=self.project.pk).get()
+        self.assertEqual(copy.start_date, datetime.date(2026, 7, 1))
+        self.assertEqual(copy.end_date, datetime.date(2026, 9, 1))
+        self.assertEqual((copy.own_budget, copy.funding_type), (500, "obligated"))
+
+        exported["end_date"] = "2026-06-01"
+        with self.assertRaises(ValueError):
+            import_board_data(self.owner, data)
+
+        # Older files don't have these, so an existing project keeps its own.
+        for field in ("start_date", "end_date", "own_budget", "funding_type"):
+            del exported[field]
+        exported["id"] = self.project.pk
+        import_board_data(self.owner, data)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.own_budget, 500)
+        self.assertEqual(self.project.end_date, datetime.date(2026, 9, 1))
+
+    def test_csv_includes_the_projects_own_funding(self):
+        url = f"/projects/{self.project.pk}/export.csv"
+        self.assertNotIn("whole project", self.client.get(url).content.decode())
+        self.project.own_budget = 500
+        self.project.save()
+        self.assertIn("(whole project)", self.client.get(url).content.decode())
+        portfolio = self.client.get("/portfolio/export.csv").content.decode()
+        self.assertIn("Funded,(whole project)", portfolio)
+
     def test_set_via_api(self):
         task = self.add("A", 100, "allocated")
         url = f"/api/tasks/{task.pk}/"

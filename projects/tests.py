@@ -69,6 +69,21 @@ class BoardTests(TestCase):
         self.assertEqual(len(data["tasks"]), 0)
         self.assertEqual(data["projects"][0]["name"], "Test project")
 
+    def test_project_dates_via_api(self):
+        url = f"/api/projects/{self.project.pk}/"
+
+        def patch(**data):
+            return self.client.patch(
+                url, data=data, content_type="application/json"
+            ).status_code
+
+        self.assertEqual(patch(start_date="2026-07-01"), 400)  # needs both
+        self.assertEqual(patch(start_date="2026-07-01", end_date="2026-06-01"), 400)
+        self.assertEqual(patch(start_date="2026-07-01", end_date="2026-08-01"), 200)
+        self.assertEqual(patch(end_date="2026-06-01"), 400)  # before the saved start
+        self.assertEqual(patch(name="Renamed"), 200)
+        self.assertEqual(patch(start_date=None, end_date=None), 200)
+
     def test_portfolio_export_csv(self):
         Task.objects.create(
             project=self.project,

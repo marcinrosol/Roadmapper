@@ -26,10 +26,7 @@ class Task(models.Model):
         AT_RISK = "at_risk", "At risk"
         COMPLETE = "complete", "Complete"
 
-    class FundingType(models.TextChoices):
-        OBLIGATED = "obligated", "Obligated"
-        ALLOCATED = "allocated", "Allocated"
-        UNFUNDED = "unfunded", "Unfunded"
+    FundingType = Project.FundingType
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="tasks")
     parent = models.ForeignKey(
