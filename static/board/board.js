@@ -553,6 +553,7 @@
     statusFilter: 'all',
     showCritical: false,
     pxPerDay: 22,
+    zoomFit: false, // zoomed all the way out: keeps everything in view as sizes and dates change
     markerSort: 'date',
     collapseLevel: 0,
   };
@@ -572,6 +573,7 @@
   }
 
   /* ============ range ============ */
+  var MAX_ZOOM = 40; // pixels per day
   // Computes the full date span (state.range) the timeline should draw,
   // based on every project's own dates, leaf task's start/end and marker across ALL projects (not just the
   // current view, so switching projects doesn't jitter the horizontal
@@ -601,7 +603,11 @@
     mn = addDays(mn, -14);
     mx = addDays(mx, 21);
     var totalDays = dayDiff(mn, mx);
-    state.range = { start: mn, end: mx, totalDays: totalDays, totalWidth: totalDays * state.pxPerDay };
+    // The furthest you can zoom out is where all of it just fits in the pane.
+    var paneWidth = document.getElementById('board-timeline-scroll').clientWidth;
+    var fit = Math.min(Math.max(paneWidth - 1, 100) / totalDays, MAX_ZOOM);
+    state.pxPerDay = state.zoomFit ? fit : Math.max(state.pxPerDay, fit);
+    state.range = { start: mn, end: mx, totalDays: totalDays, totalWidth: totalDays * state.pxPerDay, fitZoom: fit };
   }
   // Pixel x-offset of date d within the timeline, relative to state.range.start.
   function xFor(d) { return dayDiff(state.range.start, d) * state.pxPerDay; }
@@ -846,8 +852,11 @@
       cell.appendChild(fill);
       var text = document.createElement('span'); text.className = 'text';
       var strong = document.createElement('b'); strong.textContent = total > 0 ? pct : '—';
-      text.appendChild(strong); text.appendChild(document.createTextNode(' ' + name));
-      cell.appendChild(text);
+      text.appendChild(strong);
+      // Leave out what there's no room for; the tooltip has it all.
+      var width = parseFloat(cell.style.width);
+      if (width >= 105) text.appendChild(document.createTextNode(' ' + name));
+      if (width >= 45) cell.appendChild(text);
       inner.appendChild(cell);
     });
   }
@@ -959,26 +968,40 @@
     }
 
     var zoomSlider = document.getElementById('board-zoom-slider');
+    zoomSlider.min = state.range.fitZoom; // all the way left = everything fits
+    zoomSlider.step = 'any';
     zoomSlider.value = state.pxPerDay;
-    zoomSlider.oninput = function () { zoomTo(parseInt(zoomSlider.value, 10)); };
-    document.getElementById('board-zoom-in').onclick = function () { zoomTo(state.pxPerDay + 4); };
-    document.getElementById('board-zoom-out').onclick = function () { zoomTo(state.pxPerDay - 4); };
+    zoomSlider.oninput = function () { zoomTo(parseFloat(zoomSlider.value)); };
+    document.getElementById('board-zoom-in').onclick = function () { zoomTo(state.pxPerDay * 1.25); };
+    document.getElementById('board-zoom-out').onclick = function () { zoomTo(state.pxPerDay / 1.25); };
 
     document.getElementById('board-snapshot-btn').onclick = takeSnapshot;
   }
 
-  // Changes the horizontal zoom (pixels per day), clamped to [6, 40], while
+  // Changes the horizontal zoom (pixels per day), between everything fitting
+  // in the pane (see computeRange) and MAX_ZOOM, while
   // keeping the day currently centered in the viewport centered after the
   // resize — computed by converting the current scroll center to a "day"
   // under the old scale, then converting back under the new scale.
   function zoomTo(px) {
-    px = Math.max(6, Math.min(40, px));
+    px = Math.min(MAX_ZOOM, px);
+    state.zoomFit = px <= state.range.fitZoom + 0.001;
     var ts = document.getElementById('board-timeline-scroll');
     var centerDay = state.range ? (ts.scrollLeft + ts.clientWidth / 2) / state.pxPerDay : 0;
     state.pxPerDay = px;
     computeRange();
     render();
     ts.scrollLeft = Math.max(0, centerDay * state.pxPerDay - ts.clientWidth / 2);
+  }
+
+  // The pane changes width with the window and when a form opens or closes. Redraws
+  // if that changes the zoom, i.e. when zoomed all the way out.
+  function onPaneResize() {
+    if (!state.range) return; // nothing loaded yet
+    var before = state.pxPerDay, fitBefore = state.range.fitZoom;
+    computeRange();
+    if (state.pxPerDay !== before) render();
+    else if (state.range.fitZoom !== fitBefore) document.getElementById('board-zoom-slider').min = state.range.fitZoom;
   }
 
   // Renders the stat strip (money, at-risk counts etc.) and legend
@@ -1127,7 +1150,7 @@
       band.className = 'board-fy-band';
       band.style.left = xFor(seg.start) + 'px';
       band.style.width = (xFor(seg.end) - xFor(seg.start)) + 'px';
-      band.textContent = 'FY' + String(seg.fy).slice(-2);
+      if (parseFloat(band.style.width) >= 34) band.textContent = 'FY' + String(seg.fy).slice(-2); // else no room
       inner.appendChild(band);
     });
 
@@ -1136,7 +1159,7 @@
       band.className = 'board-q-band';
       band.style.left = xFor(seg.start) + 'px';
       band.style.width = (xFor(seg.end) - xFor(seg.start)) + 'px';
-      band.textContent = 'Q' + seg.q;
+      if (parseFloat(band.style.width) >= 24) band.textContent = 'Q' + seg.q;
       inner.appendChild(band);
     });
 
@@ -1345,7 +1368,8 @@
       bg.style.top = (i * ROW_H) + 'px'; bg.style.height = ROW_H + 'px';
       bg.style.width = state.range.totalWidth + 'px';
       bg.style.backgroundImage = 'linear-gradient(to right, var(--line) 1px, transparent 1px)';
-      bg.style.backgroundSize = (state.pxPerDay * 7) + 'px 100%';
+      // A line every week, or every four when weeks would be too close together.
+      bg.style.backgroundSize = (state.pxPerDay * (state.pxPerDay < 3 ? 28 : 7)) + 'px 100%';
       bg.style.backgroundRepeat = 'repeat-x';
       if (r.type === 'project') {
         bg.onclick = function () { clickProject(r.project.id); };
@@ -1437,7 +1461,7 @@
       if (r.type === 'project') {
         var s = projectDates(r.project);
         if (s) { // else it has no dates and no tasks, so no bar
-          var bar = makeBar(projectColor(r.project), xFor(s.start), Math.max(xFor(s.end) - xFor(s.start), state.pxPerDay * 0.6), top, r.project.name, false, false, projectMoney(r.project.id));
+          var bar = makeBar(projectColor(r.project), xFor(s.start), Math.max(xFor(s.end) - xFor(s.start), Math.max(state.pxPerDay * 0.6, 4)), top, r.project.name, false, false, projectMoney(r.project.id));
           bar.classList.add('rollup');
           bar.onclick = function () { clickProject(r.project.id); };
           inner.appendChild(bar);
@@ -1449,14 +1473,14 @@
         if (r.hasChildren) {
           var range = taskRange(t.id);
           var x0s = xFor(range.start), x1s = xFor(range.end);
-          var sumBar = makeBar(projectColor(r.project), x0s, Math.max(x1s - x0s, state.pxPerDay * 0.6), top, t.name, false, false, taskMoney(t.id));
+          var sumBar = makeBar(projectColor(r.project), x0s, Math.max(x1s - x0s, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, false, false, taskMoney(t.id));
           sumBar.classList.add('rollup');
           if (isCritTask) sumBar.classList.add('critical');
           sumBar.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(sumBar);
         } else {
           var x0 = xFor(taskStartDate(t)), x1 = xFor(taskEndDate(t));
-          var bar2 = makeBar(projectColor(r.project), x0, Math.max(x1 - x0, state.pxPerDay * 0.6), top, t.name, true, t.status, taskMoney(t.id));
+          var bar2 = makeBar(projectColor(r.project), x0, Math.max(x1 - x0, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, true, t.status, taskMoney(t.id));
           if (isCritTask) bar2.classList.add('critical');
           bar2.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(bar2);
@@ -2857,6 +2881,7 @@
     }
     computeRange();
     render();
+    new ResizeObserver(onPaneResize).observe(document.getElementById('board-timeline-scroll'));
   }).catch(function (err) {
     document.getElementById('board-label-inner').textContent = 'Failed to load board data: ' + err.message;
   });

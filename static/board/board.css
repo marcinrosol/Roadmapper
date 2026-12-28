@@ -180,7 +180,13 @@
   box-sizing: border-box; font: inherit; font-size: 12.5px; background: var(--paper); color: var(--ink);
 }
 
-.board-timeline-scroll { flex: 1; overflow: auto; position: relative; background: var(--paper); }
+.board-timeline-scroll { flex: 1; overflow: auto; overflow-x: scroll; position: relative; background: var(--paper); }
+/* Some browsers (e.g. Chrome on Omarchy) fade scrollbars out when idle. Styling
+   it ourselves keeps it visible all the time. */
+.board-timeline-scroll::-webkit-scrollbar { width: 14px; height: 14px; }
+.board-timeline-scroll::-webkit-scrollbar-track, .board-timeline-scroll::-webkit-scrollbar-corner { background: var(--paper-alt); }
+.board-timeline-scroll::-webkit-scrollbar-thumb { background: var(--ink-faint); border: 3px solid var(--paper-alt); border-radius: 7px; }
+.board-timeline-scroll::-webkit-scrollbar-thumb:hover { background: var(--ink-soft); }
 .board-timeline-inner { position: relative; }
 .board-row-bg { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--line); }
 .board-row-bg.alt { background: rgba(28,37,48,0.015); }
