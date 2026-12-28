@@ -291,3 +291,64 @@ class BoardExportImportTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         body = response.json()
         self.assertEqual(body["created"], ["Original project"])
+
+
+class TaskFundingTests(TestCase):
+    """The obligated/allocated/unfunded split of a task's budget."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user("owner", password="pass12345")
+        self.project = Project.objects.create(name="Funded", owner=self.owner)
+        self.task = Task.objects.create(
+            project=self.project, name="Build", start_date=datetime.date(2026, 7, 1)
+        )
+        self.client.login(username="owner", password="pass12345")
+
+    def patch(self, **data):
+        return self.client.patch(
+            f"/api/tasks/{self.task.pk}/", data=data, content_type="application/json"
+        )
+
+    def test_not_recorded_by_default(self):
+        self.assertIsNone(self.task.unfunded_pct)
+
+    def test_set_and_clear(self):
+        self.assertEqual(
+            self.patch(obligated_pct=50, allocated_pct=30).status_code, 200
+        )
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.unfunded_pct, 20)
+
+        self.assertEqual(
+            self.patch(obligated_pct=None, allocated_pct=None).status_code, 200
+        )
+        self.task.refresh_from_db()
+        self.assertIsNone(self.task.unfunded_pct)
+
+    def test_rejects_invalid_splits(self):
+        self.assertEqual(
+            self.patch(obligated_pct=80, allocated_pct=30).status_code, 400
+        )
+        self.assertEqual(self.patch(obligated_pct=50).status_code, 400)
+
+        self.patch(obligated_pct=50, allocated_pct=30)
+        self.assertEqual(self.patch(allocated_pct=60).status_code, 400)
+
+    def test_survives_export_and_import(self):
+        self.patch(obligated_pct=50, allocated_pct=30)
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        import_board_data(self.owner, data)
+        task = self.project.tasks.get()
+        self.assertEqual((task.obligated_pct, task.allocated_pct), (50, 30))
+
+        del data["projects"][0]["tasks"][0]["obligated_pct"]
+        del data["projects"][0]["tasks"][0]["allocated_pct"]
+        import_board_data(self.owner, data)
+        self.assertIsNone(self.project.tasks.get().obligated_pct)
+
+    def test_import_rejects_invalid_split(self):
+        self.patch(obligated_pct=50, allocated_pct=30)
+        data = build_board_export([self.project])
+        data["projects"][0]["tasks"][0]["allocated_pct"] = 70
+        with self.assertRaises(ValueError):
+            import_board_data(self.owner, data)

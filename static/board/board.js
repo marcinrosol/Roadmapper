@@ -17,8 +17,8 @@
    *  - a left-hand task tree with recursive parent/child hierarchy, where
    *    summary rows roll up their children's dates/progress/budget/status,
    *  - a right-hand timeline with dependency arrows (solid) and cross-task
-   *    "transition" arrows (dashed), plus milestone/key-event/decision-point
-   *    markers drawn on top of task bars,
+   *    "transition" arrows (dashed), plus milestones/key events/decision
+   *    points ("markers"), each on its own row under the task it belongs to,
    *  - an optional critical-path highlight for the open project,
    *  - fiscal-year/quarter/month bands across the top of the timeline,
    *  - and docked drawers (sidebars) for creating/editing tasks and projects
@@ -41,8 +41,8 @@
 
   var PROJECT_COLORS = ['#3C6E9E', '#2E6E5E', '#C98A2C', '#6E4C8A', '#8A5A44', '#4C7A4C'];
 
-  // Marker types attached to a task and anchored at a specific date, rendered as a
-  // large indicator on top of that task's bar. Each type has a fixed semantic color,
+  // Marker types attached to a task and anchored at a specific date. A marker's
+  // `description` is its name, shown on its own row under the task. Each type has a fixed semantic color,
   // the same regardless of which project the task belongs to.
   var MARKER_TYPES = {
     milestone: { symbol: '◆', color: '#D4AF00', label: 'Milestone' },
@@ -446,6 +446,36 @@
     return 'on_track';
   }
 
+  // Funding split of a set of leaf tasks as whole percentages totalling 100
+  // ({ obligated, allocated, unfunded }), weighted by budget. Returns null if
+  // none of them has a split recorded; once at least one does, the others count
+  // as unfunded, so a rollup never looks better funded than it's known to be.
+  function fundingOf(leaves) {
+    if (!leaves.some(function (t) { return t.obligated_pct !== null; })) return null;
+    var hasBudget = leaves.some(function (t) { return parseFloat(t.budget || 0) > 0; });
+    var total = 0, obligated = 0, allocated = 0;
+    leaves.forEach(function (t) {
+      var weight = hasBudget ? parseFloat(t.budget || 0) : 1;
+      total += weight;
+      obligated += weight * (t.obligated_pct || 0);
+      allocated += weight * (t.allocated_pct || 0);
+    });
+    obligated = Math.round(obligated / total);
+    allocated = Math.min(Math.round(allocated / total), 100 - obligated);
+    return { obligated: obligated, allocated: allocated, unfunded: 100 - obligated - allocated };
+  }
+  function taskFunding(taskId) {
+    if (isLeaf(taskId)) return fundingOf([taskById[taskId]]);
+    return fundingOf(descendantIds(taskId).filter(isLeaf).map(function (id) { return taskById[id]; }));
+  }
+  function projectFunding(pid) {
+    return fundingOf(tasks.filter(function (t) { return t.project === pid && isLeaf(t.id); }));
+  }
+  var FUNDING_LABEL = { obligated: 'Obligated', allocated: 'Allocated', unfunded: 'Unfunded' };
+  function fundingText(f) {
+    return Object.keys(FUNDING_LABEL).map(function (k) { return FUNDING_LABEL[k] + ' ' + f[k] + '%'; }).join(' · ');
+  }
+
   var STATUS_LABEL = { on_track: 'On track', at_risk: 'At risk', complete: 'Complete' };
 
   /* ============ state ============ */
@@ -475,7 +505,7 @@
 
   /* ============ range ============ */
   // Computes the full date span (state.range) the timeline should draw,
-  // based on every leaf task's start/end across ALL projects (not just the
+  // based on every leaf task's start/end and every marker across ALL projects (not just the
   // current view, so switching projects doesn't jitter the horizontal
   // scale). Pads 14 days before the earliest start and 21 days after the
   // latest end for breathing room, and falls back to a window around today
@@ -487,6 +517,11 @@
       var s = taskStartDate(t), e = taskEndDate(t);
       if (mn === null || s < mn) mn = s;
       if (mx === null || e > mx) mx = e;
+    });
+    markers.forEach(function (m) {
+      var d = parseDate(m.on_date);
+      if (mn === null || d < mn) mn = d;
+      if (mx === null || d > mx) mx = d;
     });
     if (mn === null) { mn = addDays(TODAY, -14); mx = addDays(TODAY, 14); }
     mn = addDays(mn, -14);
@@ -513,6 +548,13 @@
     var textOk = !q || t.name.toLowerCase().indexOf(q) > -1 || assigneeName.toLowerCase().indexOf(q) > -1;
     var statusOk = state.statusFilter === 'all' || taskStatusRollup(t.id) === state.statusFilter;
     return textOk && statusOk;
+  }
+  // Whether a marker matches the active search text (its name or type). Markers
+  // have no status, so a status filter never matches one.
+  function markerMatches(m) {
+    var q = state.search.trim().toLowerCase();
+    if (!q || state.statusFilter !== 'all') return false;
+    return (m.description || '').toLowerCase().indexOf(q) > -1 || MARKER_TYPES[m.marker_type].label.toLowerCase().indexOf(q) > -1;
   }
   // Whether a project's own name/owner matches the active search text
   // (status chip filtering doesn't apply to the project row itself, only tasks).
@@ -591,12 +633,12 @@
     return topTasks.reduce(function (sum, t) { return sum + taskBudgetRollup(t.id); }, 0);
   }
 
-  // Whether any descendant (at any depth) of taskId matches the active
-  // filter — used so that filtering keeps a parent row visible (and
+  // Whether any descendant (at any depth) of taskId, or any marker on it or
+  // them, matches the active filter — used so that filtering keeps a parent row visible (and
   // auto-expanded) whenever a nested child matches, even if the parent
   // itself doesn't.
   function hasMatchingDescendant(taskId) {
-    return childrenOf(taskId).some(function (c) {
+    return (markersByTask[taskId] || []).some(markerMatches) || childrenOf(taskId).some(function (c) {
       return taskMatches(c) || hasMatchingDescendant(c.id);
     });
   }
@@ -617,9 +659,17 @@
       var subtreeMatches = filtering && hasMatchingDescendant(t.id);
       if (filtering && !selfMatches && !subtreeMatches) return;
       var hasKids = !isLeaf(t.id);
-      rows.push({ type: 'task', task: t, project: project, depth: depth, hasChildren: hasKids });
-      var shouldExpand = state.expanded[t.id] || (filtering && subtreeMatches);
-      if (hasKids && shouldExpand) {
+      var taskMarkers = markersByTask[t.id] || [];
+      // Markers sit directly under their task whenever it's visible, whether or
+      // not its subtasks are expanded. One hidden by a filter is drawn as a
+      // badge on the task's bar instead, so it never disappears entirely.
+      var shown = filtering ? taskMarkers.filter(markerMatches) : taskMarkers;
+      var badges = taskMarkers.filter(function (m) { return shown.indexOf(m) === -1; });
+      rows.push({ type: 'task', task: t, project: project, depth: depth, hasChildren: hasKids, badges: badges });
+      shown.slice().sort(markerDateCompare).forEach(function (m) {
+        rows.push({ type: 'marker', marker: m, task: t, project: project, depth: depth + 1 });
+      });
+      if (hasKids && (state.expanded[t.id] || (filtering && subtreeMatches))) {
         pushTaskRows(rows, t.id, project, depth + 1, filtering);
       }
     });
@@ -851,6 +901,8 @@
   function legendHTML() {
     var crit = (state.showCritical && state.view !== 'portfolio') ?
       '<span class="item"><span class="board-dot" style="background:var(--critical)"></span>Critical path</span>' : '';
+    var funding = tasks.some(function (t) { return t.obligated_pct !== null && (state.view === 'portfolio' || t.project === state.view); }) ?
+      Object.keys(FUNDING_LABEL).map(function (k) { return '<span class="item"><span class="funding-swatch"><span class="funding ' + k + '"></span></span>' + FUNDING_LABEL[k] + '</span>'; }).join('') : '';
     return '<div class="board-legend">' +
       '<span class="item"><span class="board-dot" style="background:var(--ontrack)"></span>On track</span>' +
       '<span class="item"><span class="board-dot" style="background:var(--risk)"></span>At risk</span>' +
@@ -858,6 +910,7 @@
       '<span class="item">' + MARKER_TYPES.milestone.symbol + ' Milestone</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.key_event.color + '">' + MARKER_TYPES.key_event.symbol + '</span> Key event</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.decision_point.color + '">' + MARKER_TYPES.decision_point.symbol + '</span> Decision point</span>' +
+      funding +
       crit +
       '</div>';
   }
@@ -918,7 +971,7 @@
         meta.appendChild(desc);
       }
       card.appendChild(meta);
-      card.onclick = function () { openTaskDrawer(t.id, t.project); focusMarker(m.id); };
+      card.onclick = function () { var at = card.getBoundingClientRect(); focusMarker(m.id); openMarkerPopup(m, at); };
       return card;
     }
 
@@ -986,11 +1039,13 @@
   // by renderTimeline from the same `rows` array.
   function renderLabels(rows) {
     var inner = document.getElementById('board-label-inner');
-    inner.style.height = (rows.length * ROW_H) + 'px';
+    inner.style.height = contentHeight(rows) + 'px';
     inner.innerHTML = '';
+    var markerNumbers = computeMarkerNumbers();
     rows.forEach(function (r, i) {
       var row = document.createElement('div');
-      row.className = 'board-row-label ' + r.type + (r.type === 'task' && r.task.id === focusedTaskId ? ' focused' : '');
+      var focused = (r.type === 'task' && r.task.id === focusedTaskId) || (r.type === 'marker' && r.marker.id === focusedMarkerId);
+      row.className = 'board-row-label ' + r.type + (focused ? ' focused' : '');
       row.style.top = (i * ROW_H) + 'px'; row.style.height = ROW_H + 'px';
       if (r.type === 'task') row.dataset.taskId = r.task.id;
       if (r.type === 'project') {
@@ -1006,6 +1061,20 @@
         var bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = fmtBudgetM(projectBudget(r.project.id));
         row.appendChild(bd);
         row.onclick = function () { enterProject(r.project.id); };
+      } else if (r.type === 'marker') {
+        var m = r.marker, def = MARKER_TYPES[m.marker_type];
+        row.dataset.markerId = m.id;
+        var indent = document.createElement('span');
+        indent.style.width = (r.depth * 16 + 32) + 'px'; indent.style.flexShrink = '0'; // 32 = width of a task row's chevron
+        row.appendChild(indent);
+        var msym = document.createElement('span'); msym.className = 'marker-symbol'; msym.style.color = def.color; msym.textContent = def.symbol;
+        row.appendChild(msym);
+        var mname = document.createElement('span'); mname.className = 'name marker'; mname.textContent = m.description || def.label + ' ' + markerNumbers[m.id];
+        row.appendChild(mname);
+        var mdate = document.createElement('span'); mdate.className = 'badge'; mdate.textContent = fmtShort(parseDate(m.on_date));
+        row.appendChild(mdate);
+        row.title = def.label + ' ' + markerNumbers[m.id];
+        row.onclick = function () { selectMarker(m, row); };
       } else {
         var depth = r.depth || 0;
         var depthSpacer = document.createElement('span');
@@ -1029,14 +1098,78 @@
           var addSub = document.createElement('span');
           addSub.className = 'add-sub';
           addSub.textContent = '+';
-          addSub.title = 'Add subtask under “' + r.task.name + '”';
-          addSub.onclick = function (e) { e.stopPropagation(); state.expanded[r.task.id] = true; openTaskDrawer(null, r.project.id, r.task.id); };
+          addSub.title = 'Add under “' + r.task.name + '”';
+          addSub.onclick = function (e) { e.stopPropagation(); openAddPopup(r.task, addSub.getBoundingClientRect()); };
           row.appendChild(addSub);
         }
         row.onclick = function () { openTaskDrawer(r.task.id, r.project.id); };
       }
       inner.appendChild(row);
     });
+    if (state.view === 'portfolio') {
+      var addRow = document.createElement('div');
+      addRow.className = 'board-add-project-row';
+      addRow.style.top = (rows.length * ROW_H) + 'px'; addRow.style.height = ROW_H + 'px';
+      fillAddProjectRow(addRow, false);
+      inner.appendChild(addRow);
+    }
+  }
+
+  // Height of the scrollable label/timeline content. Both panes must use the
+  // same value to scroll together; the portfolio view has one extra row for
+  // the quick "Add project" control.
+  function contentHeight(rows) {
+    return (rows.length + (state.view === 'portfolio' ? 1 : 0)) * ROW_H;
+  }
+
+  // Quick-add row under the project list: a button that turns into a name
+  // field. Enter creates the project, Escape (or leaving it empty) cancels.
+  // Color and status get the same defaults as the full "Add Project" form.
+  // An unfinished name is kept in newProjectDraft so a re-render doesn't lose it.
+  var newProjectDraft = null; // null = showing the button
+  function fillAddProjectRow(row, focusInput) {
+    row.innerHTML = '';
+    if (newProjectDraft === null) {
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = '+ Add project';
+      btn.onclick = function () { newProjectDraft = ''; fillAddProjectRow(row, true); };
+      row.appendChild(btn);
+      return;
+    }
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 200;
+    input.placeholder = 'Project name, then Enter';
+    input.setAttribute('aria-label', 'New project name');
+    input.value = newProjectDraft;
+    function cancel() { newProjectDraft = null; fillAddProjectRow(row, false); }
+    input.oninput = function () { newProjectDraft = input.value; };
+    input.onblur = function () {
+      if (input.isConnected && !input.disabled && !input.value.trim()) cancel();
+    };
+    input.onkeydown = function (e) {
+      if (e.isComposing) return; // Enter is confirming an IME suggestion
+      if (e.key === 'Escape') { input.onblur = null; cancel(); return; }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      var name = input.value.trim();
+      if (!name || input.disabled) return;
+      input.disabled = true; // prevents a second Enter creating a duplicate
+      createProject({ name: name, status: 'active', color: nextProjectColor() }).then(function () {
+        newProjectDraft = null;
+        computeRange();
+        render();
+        var ts = document.getElementById('board-timeline-scroll');
+        ts.scrollTop = 0; // new projects appear at the top of the list
+      }).catch(function (err) {
+        input.disabled = false;
+        input.focus();
+        showToast(err.message);
+      });
+    };
+    row.appendChild(input);
+    if (focusInput) input.focus();
   }
 
   // Renders everything in the main timeline pane for `rows`: per-row
@@ -1049,7 +1182,7 @@
     var inner = document.getElementById('board-timeline-inner');
     var totalH = rows.length * ROW_H;
     inner.style.width = state.range.totalWidth + 'px';
-    inner.style.height = totalH + 'px';
+    inner.style.height = contentHeight(rows) + 'px';
     inner.innerHTML = '';
 
     var crit = (state.showCritical && state.view !== 'portfolio') ? computeCriticalPath(state.view) : { taskIds: {}, edges: {} };
@@ -1064,6 +1197,8 @@
       bg.style.backgroundRepeat = 'repeat-x';
       if (r.type === 'project') {
         bg.onclick = function () { enterProject(r.project.id); };
+      } else if (r.type === 'marker') {
+        bg.onclick = function () { selectMarker(r.marker, bg); };
       } else {
         bg.onclick = function () { openTaskDrawer(r.task.id, r.project.id); };
       }
@@ -1129,14 +1264,32 @@
     });
     inner.appendChild(svg);
 
+    function drawMarker(m, project, top, isCrit) {
+      var markerDef = MARKER_TYPES[m.marker_type];
+      var marker = document.createElement('div');
+      marker.className = 'board-task-marker board-task-marker-' + m.marker_type + (isCrit ? ' critical' : '') + (m.id === focusedMarkerId ? ' focused' : '');
+      marker.dataset.markerId = m.id;
+      marker.style.left = xFor(parseDate(m.on_date)) + 'px'; marker.style.top = (top + ROW_H / 2) + 'px';
+      marker.style.color = markerDef.color || projectColor(project);
+      marker.title = markerDef.label + ' ' + markerNumbers[m.id] + (m.description ? ': ' + m.description : '') + ' · ' + fmtShort(parseDate(m.on_date));
+      marker.onclick = function (e) { e.stopPropagation(); selectMarker(m, marker); };
+      var symEl = document.createElement('span'); symEl.className = 'symbol'; symEl.textContent = markerDef.symbol;
+      marker.appendChild(symEl);
+      var numEl = document.createElement('span'); numEl.className = 'num'; numEl.textContent = markerNumbers[m.id];
+      marker.appendChild(numEl);
+      inner.appendChild(marker);
+    }
+
     rows.forEach(function (r, i) {
       var top = i * ROW_H;
       if (r.type === 'project') {
         var s = projectStats(r.project.id);
-        var bar = makeBar(projectColor(r.project), xFor(s.start), xFor(s.end) - xFor(s.start), top, s.progress, r.project.name, false, false);
+        var bar = makeBar(projectColor(r.project), xFor(s.start), xFor(s.end) - xFor(s.start), top, s.progress, r.project.name, false, false, projectFunding(r.project.id));
         bar.classList.add('rollup');
         bar.onclick = function () { enterProject(r.project.id); };
         inner.appendChild(bar);
+      } else if (r.type === 'marker') {
+        drawMarker(r.marker, r.project, top, false);
       } else {
         var t = r.task;
         var isCritTask = !!crit.taskIds[t.id];
@@ -1144,34 +1297,19 @@
           var range = taskRange(t.id);
           var prog = taskProgress(t.id);
           var x0s = xFor(range.start), x1s = xFor(range.end);
-          var sumBar = makeBar(projectColor(r.project), x0s, Math.max(x1s - x0s, state.pxPerDay * 0.6), top, prog, t.name, false, false);
+          var sumBar = makeBar(projectColor(r.project), x0s, Math.max(x1s - x0s, state.pxPerDay * 0.6), top, prog, t.name, false, false, taskFunding(t.id));
           sumBar.classList.add('rollup');
           if (isCritTask) sumBar.classList.add('critical');
           sumBar.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(sumBar);
         } else {
           var x0 = xFor(taskStartDate(t)), x1 = xFor(taskEndDate(t));
-          var bar2 = makeBar(projectColor(r.project), x0, Math.max(x1 - x0, state.pxPerDay * 0.6), top, taskProgressPct(t), t.name, true, t.status);
+          var bar2 = makeBar(projectColor(r.project), x0, Math.max(x1 - x0, state.pxPerDay * 0.6), top, taskProgressPct(t), t.name, true, t.status, taskFunding(t.id));
           if (isCritTask) bar2.classList.add('critical');
           bar2.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(bar2);
         }
-        (markersByTask[t.id] || []).forEach(function (m) {
-          var markerDef = MARKER_TYPES[m.marker_type];
-          var mx = xFor(parseDate(m.on_date));
-          var marker = document.createElement('div');
-          marker.className = 'board-task-marker board-task-marker-' + m.marker_type + (isCritTask ? ' critical' : '') + (m.id === focusedMarkerId ? ' focused' : '');
-          marker.dataset.markerId = m.id;
-          marker.style.left = mx + 'px'; marker.style.top = (top + ROW_H / 2) + 'px';
-          marker.style.color = markerDef.color || projectColor(r.project);
-          marker.title = markerDef.label + ' ' + markerNumbers[m.id] + (m.description ? ': ' + m.description : '') + ' · ' + fmtShort(parseDate(m.on_date));
-          marker.onclick = function (e) { e.stopPropagation(); openTaskDrawer(t.id, r.project.id); focusMarker(m.id); };
-          var symEl = document.createElement('span'); symEl.className = 'symbol'; symEl.textContent = markerDef.symbol;
-          marker.appendChild(symEl);
-          var numEl = document.createElement('span'); numEl.className = 'num'; numEl.textContent = markerNumbers[m.id];
-          marker.appendChild(numEl);
-          inner.appendChild(marker);
-        });
+        r.badges.forEach(function (m) { drawMarker(m, r.project, top, isCritTask); });
       }
     });
 
@@ -1199,16 +1337,35 @@
   // Builds one Gantt bar element (used for both leaf task bars and
   // project/summary rollup bars): a colored track with a lighter "fill"
   // overlay covering the *incomplete* portion (100-progress%), an optional
-  // status-color strip along the top for leaf tasks, and a text tag.
-  function makeBar(color, left, width, top, progress, label, showStatus, status) {
+  // status-color strip along the top for leaf tasks, and a text tag. If a
+  // funding split is given (see fundingOf), the bar shows that instead: solid =
+  // obligated, see-through = allocated, dashes = unfunded, with progress as a
+  // thin line along the bottom, since fading would look like "allocated".
+  function makeBar(color, left, width, top, progress, label, showStatus, status, funding) {
     var bar = document.createElement('div');
     bar.className = 'board-bar' + (status === 'complete' ? ' complete' : '');
     bar.style.left = left + 'px'; bar.style.width = width + 'px'; bar.style.top = (top + 9) + 'px';
-    bar.style.background = color;
-    var fill = document.createElement('div');
-    fill.className = 'fill';
-    fill.style.width = (100 - progress) + '%'; fill.style.left = progress + '%';
-    bar.appendChild(fill);
+    if (funding) {
+      bar.classList.add('funded');
+      bar.style.setProperty('--bar-color', color);
+      bar.title = label + ' · ' + progress + '% complete\n' + fundingText(funding);
+      Object.keys(FUNDING_LABEL).forEach(function (kind) {
+        if (!funding[kind]) return;
+        var seg = document.createElement('div');
+        seg.className = 'funding ' + kind;
+        seg.style.width = funding[kind] + '%';
+        bar.appendChild(seg);
+      });
+      var line = document.createElement('div');
+      line.className = 'progress-line'; line.style.width = progress + '%';
+      bar.appendChild(line);
+    } else {
+      bar.style.background = color;
+      var fill = document.createElement('div');
+      fill.className = 'fill';
+      fill.style.width = (100 - progress) + '%'; fill.style.left = progress + '%';
+      bar.appendChild(fill);
+    }
     if (showStatus && status) {
       var strip = document.createElement('div');
       strip.className = 'status-strip';
@@ -1291,6 +1448,56 @@
     f.innerHTML = '<label for="' + id + '">' + label + '</label><input type="number" id="' + id + '" value="' + val + '">';
     return f;
   }
+  // Three linked sliders splitting a budget into obligated/allocated/unfunded.
+  // They always total 100%: moving one takes from (or gives back to) unfunded
+  // first, and the unfunded slider trades with allocated first. Returns
+  // { el, value() }, where value() is null while no split is set.
+  function fieldFunding(initial, color, getBudget) {
+    var split = initial;
+    var el = document.createElement('div'); el.className = 'board-field board-funding';
+    el.style.setProperty('--bar-color', color);
+    var head = document.createElement('div'); head.className = 'head';
+    var label = document.createElement('label'); label.textContent = 'Funding';
+    var clear = document.createElement('button'); clear.type = 'button'; clear.textContent = 'Clear';
+    clear.onclick = function () { split = null; refresh(); };
+    head.appendChild(label); head.appendChild(clear);
+    el.appendChild(head);
+    var TRADE_ORDER = { obligated: ['unfunded', 'allocated'], allocated: ['unfunded', 'obligated'], unfunded: ['allocated', 'obligated'] };
+    var rows = {};
+    Object.keys(FUNDING_LABEL).forEach(function (kind) {
+      var row = document.createElement('div'); row.className = 'row';
+      row.innerHTML = '<span class="funding-swatch"><span class="funding ' + kind + '"></span></span>' +
+        '<label for="bf-' + kind + '">' + FUNDING_LABEL[kind] + '</label>' +
+        '<input type="range" id="bf-' + kind + '" min="0" max="100" step="1"><output for="bf-' + kind + '"></output>';
+      var input = row.querySelector('input');
+      input.oninput = function () {
+        split = split || { obligated: 0, allocated: 0, unfunded: 100 };
+        var next = parseInt(input.value, 10), change = next - split[kind];
+        split[kind] = next;
+        TRADE_ORDER[kind].forEach(function (other) {
+          var adjusted = Math.max(0, Math.min(100, split[other] - change));
+          change -= split[other] - adjusted;
+          split[other] = adjusted;
+        });
+        refresh();
+      };
+      rows[kind] = { input: input, output: row.querySelector('output') };
+      el.appendChild(row);
+    });
+    function refresh() {
+      var shown = split || { obligated: 0, allocated: 0, unfunded: 100 };
+      var budget = getBudget();
+      el.classList.toggle('unset', !split);
+      clear.style.visibility = split ? '' : 'hidden';
+      label.textContent = split ? 'Funding' : 'Funding (not set)';
+      Object.keys(rows).forEach(function (kind) {
+        rows[kind].input.value = shown[kind];
+        rows[kind].output.textContent = split ? shown[kind] + '%' + (budget > 0 ? ' · ' + fmtBudget(budget * shown[kind] / 100) : '') : '—';
+      });
+    }
+    refresh();
+    return { el: el, refresh: refresh, value: function () { return split; } };
+  }
   function fieldSelect(label, id, val, opts) {
     var f = document.createElement('div'); f.className = 'board-field';
     var html = '<label for="' + id + '">' + label + '</label><select id="' + id + '">';
@@ -1308,15 +1515,16 @@
   // fields (leaf task) or read-only calculated rollup summaries (summary
   // task, since those values are derived — see taskRange/taskProgress/
   // taskBudgetRollup/taskStatusRollup — not stored), a collapsible
-  // "Relationships" section (dependencies, transitions, markers) for
+  // "Relationships" section (dependencies, transitions) for
   // existing tasks, and Save/Delete/Cancel buttons. Save writes the task
-  // itself first, then reconciles the three relationship lists against the
-  // server in parallel (see saveDependencyChanges/saveTransitionChanges/
-  // saveMarkerChanges below) and only closes the drawer if all three succeeded.
+  // itself first, then reconciles both relationship lists against the server
+  // in parallel (see saveDependencyChanges/saveTransitionChanges below) and
+  // only closes the drawer if both succeeded. Markers are not edited here:
+  // they have their own rows and popup (see openMarkerPopup).
   function openTaskDrawer(taskId, projectId, presetParentId) {
     var isNew = !taskId;
     var t = isNew
-      ? { id: null, project: projectId, parent: presetParentId || null, name: '', assignee: null, start_date: fmtDate(TODAY), end_date: fmtDate(addDays(TODAY, 14)), duration: 14, progress: 0, status: 'on_track' }
+      ? { id: null, project: projectId, parent: presetParentId || null, name: '', assignee: null, start_date: fmtDate(TODAY), end_date: fmtDate(addDays(TODAY, 14)), duration: 14, progress: 0, status: 'on_track', obligated_pct: null, allocated_pct: null }
       : taskById[taskId];
     var editable = canEdit[projectId];
     var hasKids = !isNew && !isLeaf(t.id);
@@ -1343,6 +1551,7 @@
     var parentOpts = [['', '— Top-level task —']].concat(parentCandidates.map(function (x) { return [x.id, x.name]; }));
     body.appendChild(fieldSelect('Parent task', 'bf-parent', t.parent || '', parentOpts));
 
+    var fundingField = null; // leaf tasks only; a summary task's split is calculated
     if (hasKids) {
       var range = taskRange(t.id), prog = taskProgress(t.id), st = taskStatusRollup(t.id);
       var info = document.createElement('div'); info.className = 'board-field';
@@ -1356,7 +1565,8 @@
       budgetInfo.innerHTML = '<label>Budget (calculated)</label>' +
         '<div style="font-size:12.5px;color:var(--ink);padding:9px 10px;background:var(--paper);border:1px solid var(--line);border-radius:3px;line-height:1.5;">' +
         fmtBudget(taskBudgetRollup(t.id)) +
-        '<br><span style="font-size:11px;color:var(--ink-faint)">Sum of its subtasks\' budgets.</span></div>';
+        '<br><span style="font-size:11px;color:var(--ink-faint)">Sum of its subtasks\' budgets.</span>' +
+        (taskFunding(t.id) ? '<br>' + fundingText(taskFunding(t.id)) : '') + '</div>';
       body.appendChild(budgetInfo);
 
       body.appendChild(fieldNumber('Estimated ($)', 'bf-estimated-budget', parseFloat(t.estimated_budget || 0)));
@@ -1375,14 +1585,20 @@
       row4.appendChild(fieldNumber('Budget ($)', 'bf-budget', parseFloat(t.budget || 0)));
       row4.appendChild(fieldNumber('Estimated ($)', 'bf-estimated-budget', parseFloat(t.estimated_budget || 0)));
       body.appendChild(row4);
+
+      var budgetInput = row4.querySelector('#bf-budget');
+      fundingField = fieldFunding(fundingOf([t]), projectColor(projectById[projectId]), function () { return parseFloat(budgetInput.value) || 0; });
+      budgetInput.oninput = fundingField.refresh; // keeps the dollar amounts current
+      if (!editable) fundingField.el.querySelector('button').remove();
+      body.appendChild(fundingField.el);
     }
 
-    // "Relationships" is a collapsible section (dependencies/transitions/
-    // markers) rather than always-open fields, since most tasks have none;
+    // "Relationships" is a collapsible section (dependencies/
+    // transitions) rather than always-open fields, since most tasks have none;
     // it starts expanded only if the task already has at least one relationship.
     var relBody = body;
     if (!isNew) {
-      var relCount = (dependsOnIndex[t.id] || []).length + (transitionsFromIndex[t.id] || []).length + (markersByTask[t.id] || []).length;
+      var relCount = (dependsOnIndex[t.id] || []).length + (transitionsFromIndex[t.id] || []).length;
       var relExpanded = relCount > 0;
       var relSection = document.createElement('div'); relSection.className = 'board-rel-section';
       var relHeader = document.createElement('div'); relHeader.className = 'board-rel-header';
@@ -1611,128 +1827,6 @@
       relBody.appendChild(transErrorBox);
     }
 
-    var markerErrorBox = document.createElement('div'); markerErrorBox.id = 'bf-marker-error'; markerErrorBox.className = 'board-error-text';
-    var pendingMarkers = isNew ? [] : (markersByTask[t.id] || []).map(function (m) {
-      return { id: m.id, markerType: m.marker_type, onDate: m.on_date, description: m.description };
-    });
-    var editingMarker = null;
-
-    function resetMarkerForm() {
-      editingMarker = null;
-      mAddBtn.textContent = '+';
-      mAddBtn.title = 'Add';
-      mCancelEditBtn.style.display = 'none';
-      mTypeSelect.value = 'milestone';
-      mDate.value = t.start_date;
-      mDesc.value = '';
-    }
-
-    function renderMarkerUI() {
-      var list = document.getElementById('bf-marker-list');
-      if (!list) return;
-      list.innerHTML = '';
-      pendingMarkers.forEach(function (pm) {
-        var markerDef = MARKER_TYPES[pm.markerType];
-        var row = document.createElement('div');
-        row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:6px;' +
-          (pm === editingMarker ? ' outline:2px solid var(--line-strong); border-radius:3px; padding:2px 4px;' : '');
-        var name = document.createElement('span');
-        name.textContent = markerDef.symbol + ' ' + markerDef.label + ' — ' + pm.onDate + (pm.description ? ' (' + pm.description + ')' : '');
-        row.appendChild(name);
-        var btnGroup = document.createElement('div'); btnGroup.style.cssText = 'display:flex; gap:4px; flex-shrink:0;';
-        var editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'icon-btn edit';
-        editBtn.title = 'Edit';
-        editBtn.textContent = '✎';
-        editBtn.onclick = function () {
-          editingMarker = pm;
-          mTypeSelect.value = pm.markerType;
-          mDate.value = pm.onDate;
-          mDesc.value = pm.description || '';
-          mAddBtn.textContent = '✓';
-          mAddBtn.title = 'Update';
-          mCancelEditBtn.style.display = '';
-          renderMarkerUI();
-        };
-        btnGroup.appendChild(editBtn);
-        var removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'icon-btn remove';
-        removeBtn.title = 'Remove';
-        removeBtn.textContent = '×';
-        removeBtn.onclick = function () {
-          pendingMarkers = pendingMarkers.filter(function (x) { return x !== pm; });
-          if (editingMarker === pm) resetMarkerForm();
-          renderMarkerUI();
-        };
-        btnGroup.appendChild(removeBtn);
-        row.appendChild(btnGroup);
-        list.appendChild(row);
-      });
-    }
-
-    if (!isNew) {
-      var markerField = document.createElement('div'); markerField.className = 'board-field';
-      var markerLabel = document.createElement('label'); markerLabel.textContent = 'Milestones / key events / decision points';
-      markerField.appendChild(markerLabel);
-
-      var markerPicker = document.createElement('div');
-      markerPicker.style.cssText = 'display:flex; flex-direction:column; gap:6px; margin-bottom:8px;';
-
-      var mTypeRow = document.createElement('div'); mTypeRow.style.cssText = 'display:flex; gap:6px;';
-      var mTypeSelect = document.createElement('select'); mTypeSelect.style.flex = '1';
-      Object.keys(MARKER_TYPES).forEach(function (key) {
-        var opt = document.createElement('option'); opt.value = key; opt.textContent = MARKER_TYPES[key].symbol + ' ' + MARKER_TYPES[key].label;
-        mTypeSelect.appendChild(opt);
-      });
-      mTypeRow.appendChild(mTypeSelect);
-      var mAddBtn = document.createElement('button');
-      mAddBtn.type = 'button'; mAddBtn.className = 'icon-btn add'; mAddBtn.title = 'Add';
-      mAddBtn.textContent = '+';
-      mAddBtn.onclick = function () {
-        if (!mDate.value) return;
-        if (editingMarker) {
-          editingMarker.markerType = mTypeSelect.value;
-          editingMarker.onDate = mDate.value;
-          editingMarker.description = mDesc.value.trim();
-        } else {
-          pendingMarkers.push({ id: null, markerType: mTypeSelect.value, onDate: mDate.value, description: mDesc.value.trim() });
-        }
-        resetMarkerForm();
-        renderMarkerUI();
-      };
-      mTypeRow.appendChild(mAddBtn);
-      var mCancelEditBtn = document.createElement('button');
-      mCancelEditBtn.type = 'button'; mCancelEditBtn.className = 'icon-btn cancel'; mCancelEditBtn.title = 'Cancel'; mCancelEditBtn.style.display = 'none';
-      mCancelEditBtn.textContent = '×';
-      mCancelEditBtn.onclick = function () {
-        resetMarkerForm();
-        renderMarkerUI();
-      };
-      mTypeRow.appendChild(mCancelEditBtn);
-      markerPicker.appendChild(mTypeRow);
-
-      var mDateRow = document.createElement('div'); mDateRow.style.cssText = 'display:flex; gap:6px; align-items:center;';
-      var mDateLabel = document.createElement('span'); mDateLabel.style.cssText = 'font-size:11px; color:var(--ink-soft); width:32px; flex-shrink:0;'; mDateLabel.textContent = 'On';
-      var mDate = document.createElement('input'); mDate.type = 'date'; mDate.value = t.start_date; mDate.style.flex = '1';
-      mDateRow.appendChild(mDateLabel); mDateRow.appendChild(mDate);
-      markerPicker.appendChild(mDateRow);
-
-      var mDesc = document.createElement('input'); mDesc.type = 'text'; mDesc.placeholder = 'Description';
-      mDesc.style.cssText = 'width:100%; padding:6px 8px; border:1px solid var(--line-strong); border-radius:3px; font:inherit; font-size:12.5px; box-sizing:border-box;';
-      markerPicker.appendChild(mDesc);
-      markerField.appendChild(markerPicker);
-
-      var markerList = document.createElement('div'); markerList.className = 'board-deplist'; markerList.id = 'bf-marker-list';
-      markerField.appendChild(markerList);
-      markerField.appendChild(markerErrorBox);
-      relBody.appendChild(markerField);
-      renderMarkerUI();
-    } else {
-      relBody.appendChild(markerErrorBox);
-    }
-
     var errorBox = document.createElement('div'); errorBox.id = 'bf-error'; errorBox.className = 'board-error-text';
     body.appendChild(errorBox);
 
@@ -1769,6 +1863,9 @@
         payload.status = document.getElementById('bf-status').value;
         payload.progress = Math.max(0, Math.min(100, parseInt(document.getElementById('bf-progress').value || '0', 10))) / 100;
         payload.budget = Math.max(0, parseFloat(document.getElementById('bf-budget').value || '0'));
+        var split = fundingField.value();
+        payload.obligated_pct = split ? split.obligated : null;
+        payload.allocated_pct = split ? split.allocated : null;
       }
       payload.estimated_budget = Math.max(0, parseFloat(document.getElementById('bf-estimated-budget').value || '0'));
 
@@ -1776,11 +1873,11 @@
       savePromise.then(function (saved) {
         if (isNew) { tasks.push(saved); } else { Object.assign(t, saved); }
         rebuildIndexes();
-        return Promise.all([saveDependencyChanges(saved.id), saveTransitionChanges(saved.id), saveMarkerChanges(saved.id)]);
+        return Promise.all([saveDependencyChanges(saved.id), saveTransitionChanges(saved.id)]);
       }).then(function (results) {
         computeRange();
         render();
-        if (results[0] && results[1] && results[2]) { closeDrawer(); }
+        if (results[0] && results[1]) { closeDrawer(); }
         // else: leave the drawer open as-is — the failing save already unchecked/reverted
         // the rejected item and wrote an inline error under its own list.
       }).catch(function (err) {
@@ -1891,62 +1988,6 @@
       return Promise.all(ops).then(function () { rebuildIndexes(); return allOk; });
     }
 
-    // Same create/update/delete diff-and-reconcile pattern as
-    // saveTransitionChanges, but for pendingMarkers (milestones/key events/
-    // decision points) — an edited marker (type, date, or description
-    // changed) is sent as an update, not a delete+create.
-    function saveMarkerChanges(taskId) {
-      if (isNew) return Promise.resolve(true);
-      var originalById = {};
-      (markersByTask[taskId] || []).forEach(function (m) { originalById[m.id] = m; });
-      var keptIds = pendingMarkers.filter(function (pm) { return pm.id; }).map(function (pm) { return pm.id; });
-      var toDeleteIds = Object.keys(originalById).map(Number).filter(function (id) { return keptIds.indexOf(id) === -1; });
-      var toCreate = pendingMarkers.filter(function (pm) { return !pm.id; });
-      var toUpdate = pendingMarkers.filter(function (pm) {
-        var orig = pm.id ? originalById[pm.id] : null;
-        return orig && (orig.marker_type !== pm.markerType || orig.on_date !== pm.onDate || (orig.description || '') !== pm.description);
-      });
-
-      var allOk = true;
-      var ops = [];
-      toCreate.forEach(function (pm) {
-        ops.push(
-          Api.createMarker({ project: projectId, task: taskId, marker_type: pm.markerType, on_date: pm.onDate, description: pm.description })
-            .then(function (m) { markers.push(m); })
-            .catch(function (err) {
-              allOk = false;
-              pendingMarkers = pendingMarkers.filter(function (x) { return x !== pm; });
-              renderMarkerUI();
-              markerErrorBox.textContent = 'Could not add marker: ' + err.message;
-            })
-        );
-      });
-      toUpdate.forEach(function (pm) {
-        ops.push(
-          Api.updateMarker(pm.id, { marker_type: pm.markerType, on_date: pm.onDate, description: pm.description })
-            .then(function (m) {
-              markers = markers.filter(function (x) { return x.id !== pm.id; });
-              markers.push(m);
-            })
-            .catch(function (err) {
-              allOk = false;
-              markerErrorBox.textContent = 'Could not update marker: ' + err.message;
-            })
-        );
-      });
-      toDeleteIds.forEach(function (id) {
-        ops.push(
-          Api.deleteMarker(id).then(function () {
-            markers = markers.filter(function (m) { return m.id !== id; });
-          }).catch(function (err) {
-            allOk = false;
-            markerErrorBox.textContent = 'Could not remove marker: ' + err.message;
-          })
-        );
-      });
-      return Promise.all(ops).then(function () { rebuildIndexes(); return allOk; });
-    }
-
     if (!isNew) {
       var delBtn = document.createElement('button'); delBtn.className = 'btn danger';
       var descCount = descendantIds(t.id).length;
@@ -1973,13 +2014,226 @@
     openDrawer();
   }
 
+  /* ============ quick popup ============ */
+  // Small form that floats beside whatever was clicked. Used to add something
+  // under a task (openAddPopup) and to edit a marker (openMarkerPopup). Only
+  // one is open at a time; Escape or a click elsewhere closes it.
+  var popup = null;
+  function closePopup() {
+    if (!popup) return;
+    popup.remove();
+    popup = null;
+    document.removeEventListener('mousedown', onPopupOutsideClick, true);
+  }
+  function onPopupOutsideClick(e) { if (popup && !popup.contains(e.target)) closePopup(); }
+
+  // opts: title, name, types ([value, label, symbol, color] list), type,
+  // date (null = no date field), hint(type) (null = none), submitLabel,
+  // nameRequired, onSubmit(values) -> Promise, extras [{label, danger,
+  // onClick(values) -> Promise or nothing}].
+  // `at` is the clicked element's bounding rect, taken before any re-render.
+  function openPopup(at, opts) {
+    closePopup();
+    var form = popup = document.createElement('form');
+    form.className = 'board-popup';
+    form.setAttribute('role', 'dialog');
+    form.setAttribute('aria-label', opts.title);
+    var title = document.createElement('div'); title.className = 'title'; title.textContent = opts.title;
+    form.appendChild(title);
+
+    var nameInput = document.createElement('input');
+    nameInput.type = 'text'; nameInput.maxLength = 255; nameInput.placeholder = 'Name'; nameInput.value = opts.name || '';
+    nameInput.setAttribute('aria-label', 'Name');
+    form.appendChild(nameInput);
+
+    var hint = document.createElement('div'); hint.className = 'hint';
+    var type = opts.type;
+    var typeWrap = document.createElement('div'); typeWrap.className = 'types';
+    opts.types.forEach(function (def) {
+      var b = document.createElement('button'); b.type = 'button';
+      var sym = document.createElement('span'); sym.textContent = def[2]; sym.style.color = def[3];
+      b.appendChild(sym);
+      b.appendChild(document.createTextNode(def[1]));
+      b.setAttribute('aria-pressed', String(def[0] === type));
+      b.onclick = function () {
+        type = def[0];
+        Array.prototype.forEach.call(typeWrap.children, function (el) { el.setAttribute('aria-pressed', String(el === b)); });
+        if (opts.hint) hint.textContent = opts.hint(type);
+        nameInput.focus();
+      };
+      typeWrap.appendChild(b);
+    });
+    form.appendChild(typeWrap);
+
+    var dateInput = null;
+    if (opts.date) {
+      dateInput = document.createElement('input');
+      dateInput.type = 'date'; dateInput.required = true; dateInput.value = opts.date;
+      dateInput.setAttribute('aria-label', 'Date');
+      form.appendChild(dateInput);
+    }
+    if (opts.hint) { hint.textContent = opts.hint(type); form.appendChild(hint); }
+
+    var errorBox = document.createElement('div'); errorBox.className = 'board-error-text';
+    var foot = document.createElement('div'); foot.className = 'foot';
+    function values() { return { name: nameInput.value.trim(), type: type, date: dateInput ? dateInput.value : null }; }
+    // Runs an action with the buttons locked, so it can't be sent twice.
+    function run(action) {
+      if (form.dataset.busy) return;
+      var result = action(values());
+      if (!result) return;
+      form.dataset.busy = '1';
+      errorBox.textContent = '';
+      result.then(function () { if (popup === form) closePopup(); }).catch(function (err) {
+        delete form.dataset.busy;
+        errorBox.textContent = err.message;
+      });
+    }
+    var submit = document.createElement('button'); submit.type = 'submit'; submit.className = 'btn'; submit.textContent = opts.submitLabel;
+    foot.appendChild(submit);
+    (opts.extras || []).forEach(function (x) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'btn ' + (x.danger ? 'danger' : 'secondary'); b.textContent = x.label;
+      b.onclick = function () { run(x.onClick); };
+      foot.appendChild(b);
+    });
+    form.appendChild(foot);
+    form.appendChild(errorBox);
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      if (opts.nameRequired && !values().name) { nameInput.focus(); return; }
+      run(opts.onSubmit);
+    };
+    form.onkeydown = function (e) { if (e.key === 'Escape' && !e.isComposing) closePopup(); };
+
+    // Inside #board-app so the theme's CSS variables apply.
+    document.getElementById('board-app').appendChild(form);
+    var w = form.offsetWidth, h = form.offsetHeight, gap = 8;
+    var left = at.right + gap;
+    if (left + w > window.innerWidth - gap) left = at.left - gap - w;
+    form.style.left = Math.max(gap, Math.min(left, window.innerWidth - w - gap)) + 'px';
+    form.style.top = Math.max(gap, Math.min(at.top - gap, window.innerHeight - h - gap)) + 'px';
+    document.addEventListener('mousedown', onPopupOutsideClick, true);
+    nameInput.focus();
+  }
+
+  function markerTypeOptions() {
+    return Object.keys(MARKER_TYPES).map(function (key) {
+      var def = MARKER_TYPES[key];
+      return [key, def.label, def.symbol, def.color];
+    });
+  }
+
+  // Default dates for something added under `parent`: as close to today as
+  // possible without stretching the parent's bar. The first subtask of a task
+  // takes over its exact dates, since the parent's dates then roll up from it.
+  function defaultDatesUnder(parent) {
+    var range = taskRange(parent.id);
+    function clamp(d, lo, hi) { return d < lo ? lo : (d > hi ? hi : d); }
+    var span = Math.max(dayDiff(range.start, range.end), 0);
+    var duration = isLeaf(parent.id) ? span : Math.min(14, span);
+    return {
+      start: clamp(TODAY, range.start, addDays(range.end, -duration)),
+      duration: duration,
+      markerDate: clamp(TODAY, range.start, range.end),
+    };
+  }
+
+  // Popup for a task row's "+": a name and what kind of thing it is.
+  function openAddPopup(parent, at) {
+    var dates = defaultDatesUnder(parent);
+    openPopup(at, {
+      title: 'Add under “' + parent.name + '”',
+      types: [['task', 'Task', '▬', projectColor(projectById[parent.project])]].concat(markerTypeOptions()),
+      type: 'task',
+      nameRequired: true,
+      submitLabel: 'Add',
+      hint: function (type) {
+        return (type === 'task'
+          ? fmtShort(dates.start) + ' → ' + fmtShort(addDays(dates.start, dates.duration))
+          : fmtShort(dates.markerDate)) + '. Click it afterwards to change dates.';
+      },
+      onSubmit: function (v) {
+        var create = v.type === 'task'
+          ? Api.createTask({ project: parent.project, parent: parent.id, name: v.name, start_date: fmtDate(dates.start), duration: dates.duration, progress: 0 })
+              .then(function (task) { tasks.push(task); focusedTaskId = task.id; return '[data-task-id="' + task.id + '"]'; })
+          : Api.createMarker({ project: parent.project, task: parent.id, marker_type: v.type, on_date: fmtDate(dates.markerDate), description: v.name })
+              .then(function (m) { markers.push(m); focusedMarkerId = m.id; return '[data-marker-id="' + m.id + '"]'; });
+        return create.then(function (selector) {
+          if (v.type === 'task') { state.expanded[parent.id] = true; state.collapseLevel = null; }
+          rebuildIndexes();
+          computeRange();
+          render();
+          var row = document.querySelector('.board-row-label' + selector);
+          if (row) row.scrollIntoView({ block: 'nearest' });
+        });
+      },
+      extras: [{ label: 'More options…', onClick: function (v) {
+        closePopup();
+        openTaskDrawer(null, parent.project, parent.id);
+        document.getElementById('bf-name').value = v.name;
+      } }],
+    });
+  }
+
+  // Highlights a clicked marker, brings its date into view, and opens its popup.
+  function selectMarker(m, el) {
+    var at = el.getBoundingClientRect();
+    focusedMarkerId = m.id;
+    render();
+    var ts = document.getElementById('board-timeline-scroll');
+    var x = xFor(parseDate(m.on_date));
+    if (el.classList.contains('board-row-bg')) {
+      // A row's background is as wide as the timeline; use its visible part.
+      var view = ts.getBoundingClientRect();
+      at = { left: view.left, right: view.left, top: at.top };
+    }
+    if (x < ts.scrollLeft || x > ts.scrollLeft + ts.clientWidth) ts.scrollLeft = x - ts.clientWidth / 2;
+    openMarkerPopup(m, at);
+  }
+
+  // Popup to rename, retype, re-date or delete a marker.
+  function openMarkerPopup(m, at) {
+    if (!canEdit[m.project]) return;
+    function refresh() { rebuildIndexes(); computeRange(); render(); }
+    openPopup(at, {
+      title: MARKER_TYPES[m.marker_type].label + ' on “' + taskById[m.task].name + '”',
+      name: m.description,
+      types: markerTypeOptions(),
+      type: m.marker_type,
+      date: m.on_date,
+      submitLabel: 'Save',
+      onSubmit: function (v) {
+        return Api.updateMarker(m.id, { marker_type: v.type, on_date: v.date, description: v.name })
+          .then(function (saved) { Object.assign(m, saved); refresh(); });
+      },
+      extras: [{ label: 'Delete', danger: true, onClick: function () {
+        return Api.deleteMarker(m.id).then(function () {
+          markers = markers.filter(function (x) { return x.id !== m.id; });
+          refresh();
+        });
+      } }],
+    });
+  }
+
+  function nextProjectColor() { return PROJECT_COLORS[projects.length % PROJECT_COLORS.length]; }
+
+  // Creates a project plus a starter "Kickoff" task (30-day duration from
+  // today) so a brand-new project isn't an empty, unusable board — the
+  // project alone has nothing to render on the timeline. Shared by the
+  // drawer form and the quick-add row; callers re-render afterwards.
+  function createProject(payload) {
+    return Api.createProject(payload).then(function (saved) {
+      projects.unshift(saved); // the API lists newest first; match it so the row doesn't move on reload
+      rebuildIndexes();
+      return Api.createTask({ project: saved.id, name: 'Kickoff', start_date: fmtDate(TODAY), duration: 30, progress: 0 });
+    }).then(function (task) { tasks.push(task); rebuildIndexes(); });
+  }
+
   // Opens the drawer as a create-or-edit form for a project (projectId null
-  // = create). On create, also auto-creates a starter "Kickoff" task (30-day
-  // duration from today) so a brand-new project isn't an empty, unusable
-  // board — the project alone has nothing to render on the timeline.
+  // = create).
   function openProjectDrawer(projectId) {
     var isNew = !projectId;
-    var p = isNew ? { id: null, name: '', color: PROJECT_COLORS[projects.length % PROJECT_COLORS.length], status: 'active' } : projectById[projectId];
+    var p = isNew ? { id: null, name: '', color: nextProjectColor(), status: 'active' } : projectById[projectId];
     document.getElementById('board-drawer-title').textContent = isNew ? 'New project' : 'Edit project';
     var body = document.getElementById('board-drawer-body');
     body.innerHTML = '';
@@ -2027,17 +2281,11 @@
         status: document.getElementById('bf-pstatus').value,
         color: chosen,
       };
-      var savePromise = isNew ? Api.createProject(payload) : Api.updateProject(p.id, payload);
-      savePromise.then(function (saved) {
-        if (isNew) {
-          projects.push(saved);
-          rebuildIndexes();
-          return Api.createTask({ project: saved.id, name: 'Kickoff', start_date: fmtDate(TODAY), duration: 30, progress: 0 })
-            .then(function (task) { tasks.push(task); rebuildIndexes(); });
-        }
+      var savePromise = isNew ? createProject(payload) : Api.updateProject(p.id, payload).then(function (saved) {
         Object.assign(p, saved);
         rebuildIndexes();
-      }).then(function () {
+      });
+      savePromise.then(function () {
         computeRange();
         closeDrawer();
         render();

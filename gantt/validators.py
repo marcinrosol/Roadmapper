@@ -68,3 +68,16 @@ def validate_transition(from_task, to_task, project, user):
         raise serializers.ValidationError(
             "You don't have edit access to the target task's project."
         )
+
+
+def funding_split_error(obligated, allocated):
+    """Why a task's funding split is invalid, or None if it's fine. The two
+    percentages are set together (both None = not recorded) and can't exceed
+    100 in total; the remainder is the unfunded share."""
+    if obligated is None and allocated is None:
+        return None
+    if obligated is None or allocated is None:
+        return "Set obligated and allocated together."
+    if obligated < 0 or allocated < 0 or obligated + allocated > 100:
+        return "Obligated and allocated must total between 0 and 100%."
+    return None
