@@ -69,15 +69,18 @@ python manage.py create_test_user
 ```
 
 This creates a default admin login for local development: username `test`,
-password `test`. The command refuses to run when `DEBUG` is off. Never use this
+password `test`. It also loads a few richly-detailed example projects
+(multi-level task hierarchies, budgets, dependencies, transitions, and all
+three marker types) so there's something to look at immediately. It is safe to
+re-run: projects that already have tasks are left alone, but an example project
+you deleted comes back. The command refuses to run when `DEBUG` is off. Never use this
 login on a deployed instance; create a real admin there with
 `python manage.py createsuperuser`.
 
-### 5. (Optional) Seed demo data
+### 5. (Optional) Reseed the demo data
 
-A management command populates the board with a few richly-detailed example
-projects (multi-level task hierarchies, budgets, dependencies, transitions,
-and all three marker types) so there's something to look at immediately:
+Step 4 already loads the example projects. To load them for a different user,
+or to reset them, run the seed command directly:
 
 ```bash
 python manage.py seed_demo_data --owner test
