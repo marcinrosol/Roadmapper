@@ -2001,7 +2001,10 @@
       var descCount = descendantIds(t.id).length;
       delBtn.textContent = descCount ? 'Delete (+' + descCount + ' subtask' + (descCount === 1 ? '' : 's') + ')' : 'Delete';
       delBtn.onclick = function () {
-        Api.deleteTask(t.id).then(function () {
+        openDeletePopup('task', t.name, descCount ? descCount + ' subtask' + (descCount === 1 ? '' : 's') : '', delBtn.getBoundingClientRect(), deleteTask);
+      };
+      var deleteTask = function () {
+        return Api.deleteTask(t.id).then(function () {
           var toDelete = [t.id].concat(descendantIds(t.id));
           tasks = tasks.filter(function (x) { return toDelete.indexOf(x.id) === -1; });
           links = links.filter(function (l) { return toDelete.indexOf(l.predecessor) === -1 && toDelete.indexOf(l.successor) === -1; });
@@ -2011,7 +2014,7 @@
           computeRange();
           closeDrawer();
           render();
-        }).catch(function (err) { errorBox.textContent = err.message; });
+        });
       };
       foot.appendChild(delBtn);
     }
@@ -2129,19 +2132,19 @@
     document.addEventListener('mousedown', onPopupOutsideClick, true);
   }
 
-  // Asks before deleting a project, since that takes all its tasks with it.
-  // `onConfirm` does the deleting and returns a promise.
-  function openDeleteProjectPopup(p, at, onConfirm) {
+  // Asks before deleting a project or task (`kind`). `contents` says what goes
+  // with it, e.g. "3 subtasks" ('' if nothing). `onConfirm` does the deleting
+  // and returns a promise.
+  function openDeletePopup(kind, name, contents, at, onConfirm) {
     closePopup();
     var form = popup = document.createElement('form');
     form.className = 'board-popup';
     form.setAttribute('role', 'alertdialog');
-    form.setAttribute('aria-label', 'Delete project');
-    var title = document.createElement('div'); title.className = 'title'; title.textContent = 'Delete “' + p.name + '”?';
+    form.setAttribute('aria-label', 'Delete ' + kind);
+    var title = document.createElement('div'); title.className = 'title'; title.textContent = 'Delete “' + name + '”?';
     form.appendChild(title);
-    var taskCount = tasks.filter(function (t) { return t.project === p.id; }).length;
     var hint = document.createElement('div'); hint.className = 'hint';
-    hint.textContent = (taskCount ? 'This also deletes its ' + taskCount + ' task' + (taskCount === 1 ? '' : 's') + ' and everything on them. ' : '') + 'It can\'t be undone.';
+    hint.textContent = (contents ? 'This also deletes its ' + contents + ' and everything on them. ' : '') + 'It can\'t be undone.';
     form.appendChild(hint);
     var foot = document.createElement('div'); foot.className = 'foot';
     var go = document.createElement('button'); go.type = 'submit'; go.className = 'btn danger'; go.textContent = 'Delete';
@@ -2393,7 +2396,10 @@
 
     if (!isNew) {
       var delBtn = document.createElement('button'); delBtn.className = 'btn danger'; delBtn.textContent = 'Delete project';
-      delBtn.onclick = function () { openDeleteProjectPopup(p, delBtn.getBoundingClientRect(), deleteProject); };
+      delBtn.onclick = function () {
+        var taskCount = tasks.filter(function (t) { return t.project === p.id; }).length;
+        openDeletePopup('project', p.name, taskCount ? taskCount + ' task' + (taskCount === 1 ? '' : 's') : '', delBtn.getBoundingClientRect(), deleteProject);
+      };
       var deleteProject = function () {
         return Api.deleteProject(p.id).then(function () {
           projects = projects.filter(function (x) { return x.id !== p.id; });
