@@ -1014,7 +1014,8 @@
     if (rollUpAll) rollUpAll.onclick = function () { openRollUpPopup(over, rollUpAll.getBoundingClientRect()); };
   }
   // Money trackers, laid out as the sum they are: obligated + allocated = total
-  // budget (the headline), and under it + unfunded = total with unfunded. The swatches double as the key to
+  // budget (the headline), then + unfunded = total with unfunded on a second row,
+  // lined up under allocated and total budget. The swatches double as the key to
   // the bar styles. Whole dollars, so the figures visibly add up.
   function moneyHTML(money, overCount) {
     function part(kind) {
@@ -1023,9 +1024,9 @@
     }
     function op(symbol) { return '<span class="op">' + symbol + '</span>'; }
     var total = totalBudget(money);
-    return '<div class="board-money">' + part('obligated') + op('+') + part('allocated') + op('=') +
-      '<div class="totals"><div class="headline">' + stat(fmtBudget(total), 'Total budget') + '</div>' +
-      '<div class="sub">' + op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') + '</div></div>' +
+    return '<div class="board-money"><div class="sum">' + part('obligated') + op('+') + part('allocated') + op('=') +
+      '<div class="headline">' + stat(fmtBudget(total), 'Total budget') + '</div>' +
+      '<span></span>' + op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') + '</div>' +
       (moneyDraft ? '<span class="unsaved">Not saved yet</span>' : '') +
       (overCount ? '<button type="button" class="roll-up-all" id="board-roll-up-all">⚠ ' + overCount + ' funding warning' + (overCount === 1 ? '' : 's') + ' · Roll up</button>' : '') + '</div>';
   }

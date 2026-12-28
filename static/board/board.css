@@ -73,11 +73,9 @@
   border-bottom: 1px solid var(--line); background: var(--paper); flex-shrink: 0; }
 .board-stat { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; white-space: nowrap; }
 .board-money { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
-.board-money .totals { display: flex; flex-direction: column; gap: 5px; }
+.board-money .sum { display: grid; grid-template-columns: repeat(5, auto); align-items: center; gap: 6px 14px; }
 .board-money .headline .n { font-size: 26px; font-weight: 700; line-height: 1.1; }
 .board-money .headline .l { font-size: 11.5px; font-weight: 700; color: var(--ink); }
-.board-money .sub { display: flex; align-items: center; gap: 6px 10px; }
-.board-money .sub .n { font-size: 13px; }
 .board-money .unsaved { font-size: 11.5px; font-style: italic; color: var(--ink-soft); }
 .board-money .roll-up-all { margin-left: auto; padding: 6px 10px; border: 1px solid var(--risk); border-radius: var(--radius); background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--risk); cursor: pointer; }
 .board-money .roll-up-all:hover { background: var(--risk); color: #fff; }
