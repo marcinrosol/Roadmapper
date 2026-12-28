@@ -16,7 +16,6 @@ active development of the board — same trick used on board.js below.
 <div class="board-app" id="board-app">
 
   <div class="board-toolbar">
-    <div class="board-brand">Roadmapper <span class="mono" style="color:var(--ink-faint);font-weight:500;font-size:11px;">board</span></div>
     <div class="board-crumbs" id="board-crumbs"></div>
     <div class="board-spacer"></div>
     <button class="btn secondary" id="board-edit-project-btn" style="display:none;">Edit project</button>
@@ -48,6 +47,12 @@ active development of the board — same trick used on board.js below.
 
   <div class="board-main-row">
     <div class="board-wrapper">
+      {# Before the header and body so board.css can shift the timeline over while it is open. #}
+      <div class="board-drawer" id="board-drawer">
+        <div class="board-drawer-head"><h3 id="board-drawer-title">Task</h3><button class="board-drawer-close" id="board-drawer-close">&times;</button></div>
+        <div class="board-drawer-body" id="board-drawer-body"></div>
+        <div class="board-drawer-foot" id="board-drawer-foot"></div>
+      </div>
       <div class="board-header">
         <div class="board-corner" id="board-corner-label">
           <span>Project / Task</span>
@@ -58,6 +63,10 @@ active development of the board — same trick used on board.js below.
       <div class="board-body">
         <div class="board-label-scroll" id="board-label-scroll"><div class="board-label-inner" id="board-label-inner"></div></div>
         <div class="board-timeline-scroll" id="board-timeline-scroll"><div class="board-timeline-inner" id="board-timeline-inner"></div></div>
+      </div>
+      <div class="board-track">
+        <div class="board-track-label">% Obligated <small>by quarter</small></div>
+        <div class="board-track-scroll" id="board-track-scroll"><div class="board-track-inner" id="board-track-inner"></div></div>
       </div>
     </div>
 
@@ -70,12 +79,6 @@ active development of the board — same trick used on board.js below.
         </select>
       </div>
       <div class="board-markers-panel-body" id="board-markers-list"></div>
-    </div>
-
-    <div class="board-drawer" id="board-drawer">
-      <div class="board-drawer-head"><h3 id="board-drawer-title">Task</h3><button class="board-drawer-close" id="board-drawer-close">&times;</button></div>
-      <div class="board-drawer-body" id="board-drawer-body"></div>
-      <div class="board-drawer-foot" id="board-drawer-foot"></div>
     </div>
   </div>
 </div>

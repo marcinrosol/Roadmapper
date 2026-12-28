@@ -125,7 +125,7 @@ class TaskTransitionViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
 
 
 class TaskMarkerViewSet(ProjectScopedMixin, viewsets.ModelViewSet):
-    """Milestones / key events / decision points attached to a task."""
+    """Milestones / key events / decision points attached to a task or project."""
 
     queryset = TaskMarker.objects.all()
     serializer_class = TaskMarkerSerializer

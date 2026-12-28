@@ -1,7 +1,7 @@
 # Roadmapper
 
 A multi-project Gantt/roadmap planning board. Projects contain a hierarchy of
-tasks (phases → sub-phases → leaf tasks) with budgets, progress, and status
+tasks (phases → sub-phases → leaf tasks) with budgets and status
 that roll up automatically to their parents. Tasks can depend on one another,
 transition into tasks in *other* projects, and carry milestone / key-event /
 decision-point markers. The board renders a portfolio view across all

@@ -46,7 +46,7 @@ def export_tasks_csv(request, pk):
     response["Content-Disposition"] = (
         f'attachment; filename="{slugify(project.name)}-tasks.csv"'
     )
-    write_tasks_csv(response, tasks, include_project=False)
+    write_tasks_csv(response, tasks, include_project=False, projects=[project])
     return response
 
 

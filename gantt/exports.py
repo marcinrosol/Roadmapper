@@ -9,11 +9,10 @@ from decimal import Decimal, InvalidOperation
 from django.contrib.auth import get_user_model
 from django.db import transaction
 
-from projects.models import Project
+from projects.models import Project, project_dates_error
 from projects.permissions import user_can_edit_project
 
 from .models import Task, TaskDependency, TaskMarker, TaskTransition
-from .validators import funding_split_error
 
 User = get_user_model()
 
@@ -28,15 +27,19 @@ CSV_HEADERS = [
     "Start",
     "End",
     "Status",
-    "Progress %",
     "Budget",
-    "Estimated Budget",
-    "Obligated %",
-    "Allocated %",
-    "Unfunded %",
+    "Funding",
     "Markers",
     "Depends On",
 ]
+
+
+def _marker_text(markers):
+    """Markers as one semicolon-separated display string."""
+    return "; ".join(
+        m.get_marker_type_display() + (f" ({m.description})" if m.description else "")
+        for m in markers
+    )
 
 
 def _task_row(task, include_project):
@@ -45,10 +48,6 @@ def _task_row(task, include_project):
     depends_on = "; ".join(
         link.predecessor.name for link in task.predecessor_links.all()
     )
-    markers = "; ".join(
-        m.get_marker_type_display() + (f" ({m.description})" if m.description else "")
-        for m in task.markers.all()
-    )
     row = [
         task.name,
         task.parent.name if task.parent_id else "",
@@ -56,14 +55,9 @@ def _task_row(task, include_project):
         task.start_date.isoformat(),
         task.end_date.isoformat(),
         task.get_status_display(),
-        round((task.progress or 0) * 100),
         str(task.budget),
-        str(task.estimated_budget),
-        *(
-            "" if pct is None else pct
-            for pct in (task.obligated_pct, task.allocated_pct, task.unfunded_pct)
-        ),
-        markers,
+        task.get_funding_type_display(),
+        _marker_text(task.markers.all()),
         depends_on,
     ]
     if include_project:
@@ -71,10 +65,34 @@ def _task_row(task, include_project):
     return row
 
 
-def write_tasks_csv(response, tasks, include_project=True):
-    """Write tasks as CSV rows to a file-like response, e.g. an HttpResponse."""
+def _project_row(project, markers, include_project):
+    """CSV row for the dates, funding and markers on a project itself."""
+    row = [
+        "(whole project)",
+        "",
+        project.owner.username,
+        project.start_date.isoformat() if project.start_date else "",
+        project.end_date.isoformat() if project.end_date else "",
+        project.get_status_display(),
+        str(project.own_budget),
+        project.get_funding_type_display(),
+        _marker_text(markers),
+        "",
+    ]
+    if include_project:
+        row.insert(0, project.name)
+    return row
+
+
+def write_tasks_csv(response, tasks, include_project=True, projects=()):
+    """Write tasks as CSV rows to a file-like response, e.g. an HttpResponse.
+    Any of `projects` with dates, funding or markers of its own gets a row first."""
     writer = csv.writer(response)
     writer.writerow(CSV_HEADERS if include_project else CSV_HEADERS[1:])
+    for project in projects:
+        markers = project.task_markers.filter(task=None)
+        if project.start_date or project.own_budget or markers:
+            writer.writerow(_project_row(project, markers, include_project))
     for task in tasks:
         writer.writerow(_task_row(task, include_project))
 
@@ -94,7 +112,11 @@ def build_project_export(project):
         "name": project.name,
         "description": project.description,
         "status": project.status,
-        "budget": str(project.budget),
+        "start_date": project.start_date.isoformat() if project.start_date else None,
+        "end_date": project.end_date.isoformat() if project.end_date else None,
+        "budget": str(project.budget),  # the computed total; not read on import
+        "own_budget": str(project.own_budget),
+        "funding_type": project.funding_type,
         "color": project.color,
         "tasks": [
             {
@@ -103,11 +125,8 @@ def build_project_export(project):
                 "parent": t.parent_id,
                 "start_date": t.start_date.isoformat(),
                 "duration": t.duration,
-                "progress": t.progress,
                 "budget": str(t.budget),
-                "estimated_budget": str(t.estimated_budget),
-                "obligated_pct": t.obligated_pct,
-                "allocated_pct": t.allocated_pct,
+                "funding_type": t.funding_type,
                 "status": t.status,
                 "task_type": t.task_type,
                 "assignee_username": t.assignee.username if t.assignee_id else None,
@@ -209,10 +228,33 @@ def _import_one_project(user, pdata):
         project.status if project.pk else Project.Status.ACTIVE
     )
     project.color = pdata.get("color") or project.color or "#3C6E9E"
+    # Absent in files exported before projects had their own dates and funding,
+    # in which case an existing project keeps what it has.
+    try:
+        for field in ("start_date", "end_date"):
+            if field in pdata:
+                value = pdata[field]
+                setattr(
+                    project,
+                    field,
+                    datetime.date.fromisoformat(value) if value else None,
+                )
+        if "own_budget" in pdata:
+            project.own_budget = Decimal(str(pdata["own_budget"] or 0))
+        if pdata.get("funding_type"):
+            project.funding_type = pdata["funding_type"]
+            if project.funding_type not in Project.FundingType.values:
+                raise ValueError(f"unknown funding type '{project.funding_type}'")
+        error = project_dates_error(project.start_date, project.end_date)
+        if error:
+            raise ValueError(error)
+    except (TypeError, ValueError, InvalidOperation) as exc:
+        raise ValueError(f"Invalid data for project '{project.name}': {exc}")
     project.save()
 
     # Full replace: cascades to this project's dependencies/transitions too.
     project.tasks.all().delete()
+    project.task_markers.all().delete()  # those on the project have no task to go with
 
     id_map = {}
     for tdata in pdata.get("tasks", []):
@@ -225,24 +267,21 @@ def _import_one_project(user, pdata):
                     f"Assignee '{username}' not found; task '{tdata.get('name')}' left unassigned."
                 )
         try:
+            budget = Decimal(str(tdata.get("budget") or 0))
+            if not budget:
+                # Older files could have an estimate instead of a budget.
+                budget = Decimal(str(tdata.get("estimated_budget") or 0))
             # Absent in files exported before funding was tracked.
-            obligated, allocated = (
-                None if tdata.get(key) is None else int(tdata[key])
-                for key in ("obligated_pct", "allocated_pct")
-            )
-            funding_error = funding_split_error(obligated, allocated)
-            if funding_error:
-                raise ValueError(funding_error)
+            funding_type = tdata.get("funding_type") or Task.FundingType.ALLOCATED
+            if funding_type not in Task.FundingType.values:
+                raise ValueError(f"unknown funding type '{funding_type}'")
             task = Task.objects.create(
                 project=project,
                 name=tdata.get("name") or "Untitled task",
                 start_date=datetime.date.fromisoformat(tdata["start_date"]),
                 duration=tdata.get("duration", 1),
-                progress=tdata.get("progress", 0),
-                budget=Decimal(str(tdata.get("budget") or 0)),
-                estimated_budget=Decimal(str(tdata.get("estimated_budget") or 0)),
-                obligated_pct=obligated,
-                allocated_pct=allocated,
+                budget=budget,
+                funding_type=funding_type,
                 status=tdata.get("status") or Task.Status.ON_TRACK,
                 task_type=tdata.get("task_type") or Task.TaskType.TASK,
                 assignee=assignee,
@@ -295,8 +334,9 @@ def _import_one_project(user, pdata):
             warnings.append("Skipped a transition referencing an unknown task.")
 
     for mdata in pdata.get("markers", []):
-        task_id = id_map.get(mdata.get("task"))
-        if task_id:
+        old_task = mdata.get("task")  # None: it's on the project itself
+        task_id = id_map.get(old_task)
+        if task_id or old_task is None:
             try:
                 TaskMarker.objects.create(
                     project=project,

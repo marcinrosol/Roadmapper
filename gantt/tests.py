@@ -32,7 +32,6 @@ class TaskApiTests(TestCase):
                 "name": "Design",
                 "start_date": "2026-07-10",
                 "duration": 5,
-                "progress": 0,
                 "parent": None,
             },
             content_type="application/json",
@@ -53,7 +52,6 @@ class TaskApiTests(TestCase):
                 "name": "Design",
                 "start_date": "2026-07-10",
                 "duration": 5,
-                "progress": 0,
                 "parent": None,
             },
             content_type="application/json",
@@ -238,7 +236,6 @@ class BoardExportImportTests(TestCase):
                 "parent": None,
                 "start_date": "2026-08-01",
                 "duration": 1,
-                "progress": 0,
             }
         ]
         export["projects"][0]["dependencies"] = []
@@ -293,62 +290,174 @@ class BoardExportImportTests(TestCase):
         self.assertEqual(body["created"], ["Original project"])
 
 
+class ProjectMarkerTests(TestCase):
+    """Markers attached to a project rather than to one of its tasks."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user("owner", password="pass12345")
+        self.project = Project.objects.create(name="Marked", owner=self.owner)
+        self.client.login(username="owner", password="pass12345")
+
+    def create(self):
+        return self.client.post(
+            "/api/markers/",
+            data={
+                "project": self.project.pk,
+                "task": None,
+                "marker_type": "milestone",
+                "on_date": "2026-07-15",
+                "description": "Launch",
+            },
+            content_type="application/json",
+        )
+
+    def test_create_without_a_task(self):
+        self.assertEqual(self.create().status_code, 201)
+        self.assertIsNone(self.project.task_markers.get().task)
+
+    def test_outsider_cannot_create_one(self):
+        User.objects.create_user("outsider", password="pass12345")
+        self.client.login(username="outsider", password="pass12345")
+        self.assertIn(self.create().status_code, (403, 404))
+        self.assertFalse(self.project.task_markers.exists())
+
+    def test_reimport_replaces_rather_than_duplicates(self):
+        self.create()
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        summary = import_board_data(self.owner, data)
+        self.assertEqual(summary["warnings"], [])
+        marker = self.project.task_markers.get()
+        self.assertEqual((marker.description, marker.task), ("Launch", None))
+
+    def test_csv_includes_it(self):
+        self.create()
+        response = self.client.get(f"/projects/{self.project.pk}/export.csv")
+        self.assertIn("Milestone (Launch)", response.content.decode())
+
+
 class TaskFundingTests(TestCase):
-    """The obligated/allocated/unfunded split of a task's budget."""
+    """Each task's budget has one funding type; only obligated and allocated
+    money counts toward the project's total budget."""
 
     def setUp(self):
         self.owner = User.objects.create_user("owner", password="pass12345")
         self.project = Project.objects.create(name="Funded", owner=self.owner)
-        self.task = Task.objects.create(
-            project=self.project, name="Build", start_date=datetime.date(2026, 7, 1)
-        )
         self.client.login(username="owner", password="pass12345")
 
-    def patch(self, **data):
-        return self.client.patch(
-            f"/api/tasks/{self.task.pk}/", data=data, content_type="application/json"
+    def add(self, name, budget, funding_type, parent=None):
+        return Task.objects.create(
+            project=self.project,
+            name=name,
+            parent=parent,
+            start_date=datetime.date(2026, 7, 1),
+            budget=budget,
+            funding_type=funding_type,
         )
 
-    def test_not_recorded_by_default(self):
-        self.assertIsNone(self.task.unfunded_pct)
+    def test_total_budget_excludes_unfunded(self):
+        parent = self.add("Phase", 0, "allocated")
+        self.add("A", 100, "obligated", parent)
+        self.add("B", 50, "allocated", parent)
+        self.add("C", 25, "unfunded", parent)
+        self.assertEqual(self.project.budget, 150)
 
-    def test_set_and_clear(self):
-        self.assertEqual(
-            self.patch(obligated_pct=50, allocated_pct=30).status_code, 200
-        )
-        self.task.refresh_from_db()
-        self.assertEqual(self.task.unfunded_pct, 20)
+    def test_parent_amount_counts_only_what_subtasks_leave_over(self):
+        parent = self.add("Phase", 500, "allocated")
+        self.add("A", 100, "obligated", parent)
+        self.add("B", 25, "unfunded", parent)
+        self.assertEqual(self.project.budget, 475)  # 100 + the 375 left over
 
-        self.assertEqual(
-            self.patch(obligated_pct=None, allocated_pct=None).status_code, 200
-        )
-        self.task.refresh_from_db()
-        self.assertIsNone(self.task.unfunded_pct)
+        parent.funding_type = "unfunded"
+        parent.save()
+        self.assertEqual(self.project.budget, 100)
 
-    def test_rejects_invalid_splits(self):
-        self.assertEqual(
-            self.patch(obligated_pct=80, allocated_pct=30).status_code, 400
-        )
-        self.assertEqual(self.patch(obligated_pct=50).status_code, 400)
+    def test_subtasks_exceeding_parent_amount_are_not_double_counted(self):
+        phase = self.add("Phase", 0, "allocated")
+        parent = self.add("Step", 50, "allocated", phase)
+        self.add("A", 80, "obligated", parent)
+        self.assertEqual(self.project.budget, 80)
 
-        self.patch(obligated_pct=50, allocated_pct=30)
-        self.assertEqual(self.patch(allocated_pct=60).status_code, 400)
+    def test_project_amount_follows_the_same_rule(self):
+        self.project.own_budget = 500
+        self.project.save()
+        self.assertEqual(self.project.budget, 500)  # no tasks needed
+
+        self.add("A", 100, "obligated")
+        self.add("B", 25, "unfunded")
+        self.assertEqual(self.project.budget, 475)
+        self.project.funding_type = "unfunded"
+        self.assertEqual(self.project.budget, 100)
+
+        self.project.own_budget = 50  # exceeded by the tasks
+        self.assertEqual(self.project.budget, 100)
+
+    def test_project_dates_and_funding_survive_export_and_import(self):
+        self.project.start_date = datetime.date(2026, 7, 1)
+        self.project.end_date = datetime.date(2026, 9, 1)
+        self.project.own_budget = 500
+        self.project.funding_type = "obligated"
+        self.project.save()
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        exported = data["projects"][0]
+
+        del exported["id"]  # so it's imported as a new project
+        import_board_data(self.owner, data)
+        copy = Project.objects.exclude(pk=self.project.pk).get()
+        self.assertEqual(copy.start_date, datetime.date(2026, 7, 1))
+        self.assertEqual(copy.end_date, datetime.date(2026, 9, 1))
+        self.assertEqual((copy.own_budget, copy.funding_type), (500, "obligated"))
+
+        exported["end_date"] = "2026-06-01"
+        with self.assertRaises(ValueError):
+            import_board_data(self.owner, data)
+
+        # Older files don't have these, so an existing project keeps its own.
+        for field in ("start_date", "end_date", "own_budget", "funding_type"):
+            del exported[field]
+        exported["id"] = self.project.pk
+        import_board_data(self.owner, data)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.own_budget, 500)
+        self.assertEqual(self.project.end_date, datetime.date(2026, 9, 1))
+
+    def test_csv_includes_the_projects_own_funding(self):
+        url = f"/projects/{self.project.pk}/export.csv"
+        self.assertNotIn("whole project", self.client.get(url).content.decode())
+        self.project.own_budget = 500
+        self.project.save()
+        self.assertIn("(whole project)", self.client.get(url).content.decode())
+        portfolio = self.client.get("/portfolio/export.csv").content.decode()
+        self.assertIn("Funded,(whole project)", portfolio)
+
+    def test_set_via_api(self):
+        task = self.add("A", 100, "allocated")
+        url = f"/api/tasks/{task.pk}/"
+
+        def patch(value):
+            return self.client.patch(
+                url, data={"funding_type": value}, content_type="application/json"
+            ).status_code
+
+        self.assertEqual(patch("unfunded"), 200)
+        self.assertEqual(patch("nonsense"), 400)
+        task.refresh_from_db()
+        self.assertEqual(task.funding_type, "unfunded")
 
     def test_survives_export_and_import(self):
-        self.patch(obligated_pct=50, allocated_pct=30)
+        self.add("A", 100, "unfunded")
         data = json.loads(json.dumps(build_board_export([self.project])))
         import_board_data(self.owner, data)
-        task = self.project.tasks.get()
-        self.assertEqual((task.obligated_pct, task.allocated_pct), (50, 30))
+        self.assertEqual(self.project.tasks.get().funding_type, "unfunded")
 
-        del data["projects"][0]["tasks"][0]["obligated_pct"]
-        del data["projects"][0]["tasks"][0]["allocated_pct"]
+        exported_task = data["projects"][0]["tasks"][0]
+        del exported_task["funding_type"]  # as in older export files
         import_board_data(self.owner, data)
-        self.assertIsNone(self.project.tasks.get().obligated_pct)
+        self.assertEqual(self.project.tasks.get().funding_type, "allocated")
 
-    def test_import_rejects_invalid_split(self):
-        self.patch(obligated_pct=50, allocated_pct=30)
-        data = build_board_export([self.project])
-        data["projects"][0]["tasks"][0]["allocated_pct"] = 70
+        exported_task.update(budget="0", estimated_budget="75.00")
+        import_board_data(self.owner, data)
+        self.assertEqual(str(self.project.tasks.get().budget), "75.00")
+
+        exported_task["funding_type"] = "nonsense"
         with self.assertRaises(ValueError):
             import_board_data(self.owner, data)

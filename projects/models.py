@@ -2,22 +2,39 @@
 gantt tasks belong to) and ProjectMembership (the join table that grants a
 user access to a project)."""
 
+from decimal import Decimal
+
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models import Sum
 from django.urls import reverse
+
+
+def project_dates_error(start_date, end_date):
+    """Why these can't be a project's own dates, or None if they can."""
+    if (start_date is None) != (end_date is None):
+        return "Enter both a start and an end date, or leave both blank."
+    if start_date is not None and end_date < start_date:
+        return "The end date can't be before the start date."
+    return None
 
 
 class Project(models.Model):
     """A roadmap/gantt project. Owns tasks (see gantt.models.Task) and has an
     owner plus zero or more members (via ProjectMembership) who may view or
-    edit it. Budget is not stored directly but rolled up from tasks."""
+    edit it. It can have its own dates and funding amount, so it's usable before
+    it has any tasks; ``budget`` is the total of that amount and its tasks."""
 
     class Status(models.TextChoices):
         ACTIVE = "active", "Active"
         ON_HOLD = "on_hold", "On hold"
         COMPLETED = "completed", "Completed"
         ARCHIVED = "archived", "Archived"
+
+    class FundingType(models.TextChoices):
+        OBLIGATED = "obligated", "Obligated"
+        ALLOCATED = "allocated", "Allocated"
+        UNFUNDED = "unfunded", "Unfunded"
 
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
@@ -35,6 +52,22 @@ class Project(models.Model):
         max_length=20, choices=Status.choices, default=Status.ACTIVE
     )
     color = models.CharField(max_length=7, default="#3C6E9E", blank=True)
+    # The planned dates. Both or neither; blank means they follow the tasks.
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+    own_budget = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        default=0,
+        blank=True,
+        help_text="Funding entered on the project itself; 0 means it's the sum of its tasks.",
+    )
+    funding_type = models.CharField(
+        max_length=20,
+        choices=FundingType.choices,
+        default=FundingType.ALLOCATED,
+        help_text="Whether the project's own funding is obligated, allocated or unfunded.",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -44,17 +77,43 @@ class Project(models.Model):
     def __str__(self):
         return self.name
 
+    def clean(self):
+        error = project_dates_error(self.start_date, self.end_date)
+        if error:
+            raise ValidationError(error)
+
     def get_absolute_url(self):
         return reverse("projects:board") + f"?project={self.pk}"
 
     @property
     def budget(self):
-        """Sum of leaf tasks' budgets — summary/parent tasks are excluded so their
-        (unused) own budget value doesn't double-count what their subtasks total."""
-        total = self.tasks.filter(children__isnull=True).aggregate(total=Sum("budget"))[
-            "total"
-        ]
-        return total or 0
+        """Total budget: obligated plus allocated money; unfunded isn't part of it.
+
+        The project and any task can have their own amount. One with (sub)tasks
+        counts what they add up to, plus whatever is left of its own amount
+        under its own funding type. If they exceed its amount, only they count.
+        (Same rule as withOwnMoney in board.js.)"""
+        children = {}
+        for task in self.tasks.only("parent_id", "budget", "funding_type"):
+            children.setdefault(task.parent_id, []).append(task)
+
+        def money(parent_id, amount, funding_type):
+            """(funded, unfunded) for something with this amount of its own and
+            these tasks under it."""
+            funded = unfunded = Decimal(0)
+            for child in children.get(parent_id, []):
+                child_funded, child_unfunded = money(
+                    child.pk, child.budget, child.funding_type
+                )
+                funded += child_funded
+                unfunded += child_unfunded
+            rest = max(amount - funded - unfunded, Decimal(0))
+            if funding_type == self.FundingType.UNFUNDED:
+                return funded, unfunded + rest
+            return funded + rest, unfunded
+
+        # Top-level tasks have no parent, so they're the ones under None.
+        return money(None, Decimal(self.own_budget), self.funding_type)[0]
 
 
 class ProjectMembership(models.Model):

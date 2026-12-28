@@ -39,8 +39,7 @@
   padding: 12px 20px; border-bottom: 1px solid var(--line-strong);
   background: var(--panel); flex-shrink: 0;
 }
-.board-brand { font-weight: 700; font-size: 15px; }
-.board-crumbs { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft); }
+.board-crumbs { margin-left: 145px; /* set in from the edge so it stands out */ display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft); }
 .board-crumbs button { background: none; border: none; font: inherit; color: var(--ink-soft); cursor: pointer; padding: 2px 4px; }
 .board-crumbs button:hover { color: var(--ink); text-decoration: underline; }
 .board-crumbs .current { color: var(--ink); font-weight: 600; }
@@ -70,9 +69,18 @@
 .board-zoom button { width: 24px; height: 24px; border: 1px solid var(--line-strong); background: var(--paper); border-radius: 3px; cursor: pointer; }
 
 /* ---------- Stats + legend ---------- */
-.board-substrip { display: flex; align-items: center; gap: 24px; padding: 10px 20px;
+.board-substrip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 10px 20px;
   border-bottom: 1px solid var(--line); background: var(--paper); flex-shrink: 0; }
 .board-stat { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; white-space: nowrap; }
+.board-money { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.board-money .sum { display: grid; grid-template-columns: repeat(5, auto); align-items: center; gap: 6px 14px; }
+.board-money .headline .n { font-size: 26px; font-weight: 700; line-height: 1.1; }
+.board-money .headline .l { font-size: 11.5px; font-weight: 700; color: var(--ink); }
+.board-money .unsaved { font-size: 11.5px; font-style: italic; color: var(--ink-soft); }
+.board-money .roll-up-all { margin-left: auto; padding: 6px 10px; border: 1px solid var(--risk); border-radius: var(--radius); background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--risk); cursor: pointer; }
+.board-money .roll-up-all:hover { background: var(--risk); color: #fff; }
+.board-money .op { font-size: 15px; color: var(--ink-faint); }
+.board-money .l { display: flex; align-items: center; gap: 6px; }
 .board-stat .n { font-family: 'IBM Plex Mono', monospace; font-weight: 600; font-size: 15px; }
 .board-stat .l { font-size: 10.5px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.5px; }
 .board-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; margin-left: auto; font-size: 11px; color: var(--ink-soft); }
@@ -81,7 +89,7 @@
 
 /* ---------- Board ---------- */
 .board-main-row { flex: 1; display: flex; min-height: 0; }
-.board-wrapper { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.board-wrapper { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .board-header { display: flex; flex-shrink: 0; border-bottom: 1px solid var(--line-strong); background: var(--paper); }
 /* .board-corner and .board-label-scroll must be the same total width (hence
    border-box on both), or the date headings shift sideways relative to the
@@ -108,6 +116,18 @@
   font-size: 10.5px; font-weight: 500; color: var(--ink-soft); padding: 4px 0 0 6px; font-family: 'IBM Plex Mono', monospace; box-sizing: border-box; }
 
 .board-body { flex: 1; display: flex; min-height: 0; }
+/* % obligated by quarter, under the timeline and scrolled sideways with it (see
+   syncHeaderScroll). Laid out like .board-header, including the blank padding. */
+.board-track { display: flex; flex-shrink: 0; height: 34px; border-top: 1px solid var(--line-strong); background: var(--paper); }
+.board-track-label { width: 280px; box-sizing: border-box; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 12px;
+  border-right: 1px solid var(--line-strong); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--ink); }
+.board-track-label small { font-size: 10.5px; font-weight: 400; color: var(--ink-soft); }
+.board-track-scroll { flex: 1; overflow: hidden; }
+.board-track-inner { position: relative; height: 100%; padding-right: 40px; }
+.board-track-q { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line-strong); box-sizing: border-box; }
+.board-track-q .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink-soft); opacity: 0.35; }
+.board-track-q .text { position: sticky; left: 8px; /* stays in view while its quarter is */ display: inline-block; margin-left: 8px; line-height: 33px; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
+.board-track-q .text b { font-family: 'IBM Plex Mono', monospace; font-size: 14px; color: var(--ink); }
 .board-label-scroll {
   width: 280px; box-sizing: border-box; flex-shrink: 0; overflow-y: auto; overflow-x: hidden;
   border-right: 1px solid var(--line-strong); background: var(--panel);
@@ -136,10 +156,17 @@
 .board-row-label .badge { font-size: 9.5px; font-family: 'IBM Plex Mono', monospace; color: var(--ink-faint); flex-shrink: 0; }
 .board-row-label .add-sub {
   width: 16px; height: 16px; flex-shrink: 0; border-radius: 3px; display: flex; align-items: center; justify-content: center;
+  padding: 0; border: none; background: none; font-family: inherit;
   font-size: 12px; font-weight: 700; color: var(--ink-soft); opacity: 0; cursor: pointer;
 }
+.board-row-label.project .add-sub { opacity: 1; margin-right: -5px; font-size: 15px; }
+.board-row-label .add-sub:focus-visible { opacity: 1; }
 .board-row-label:hover .add-sub { opacity: 1; }
 .board-row-label .add-sub:hover { background: var(--line-strong); color: var(--ink); }
+.board-row-label .edit-project { flex-shrink: 0; margin: 0 -7px 0 -6px; padding: 3px 4px; border: none; border-radius: 3px; background: none; font-size: 14px; line-height: 1; color: var(--ink-soft); cursor: pointer; }
+.board-row-label .edit-project:hover { background: var(--line-strong); color: var(--ink); }
+.board-row-label .over-badge { flex-shrink: 0; padding: 4px; border: none; border-radius: 3px; background: none; font-size: 13px; line-height: 1; color: var(--risk); cursor: pointer; }
+.board-row-label .over-badge:hover { background: var(--line-strong); }
 .board-row-label .marker-symbol { width: 14px; flex-shrink: 0; text-align: center; font-size: 13px; line-height: 1; }
 
 .board-add-project-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding: 0 10px; box-sizing: border-box; }
@@ -153,7 +180,13 @@
   box-sizing: border-box; font: inherit; font-size: 12.5px; background: var(--paper); color: var(--ink);
 }
 
-.board-timeline-scroll { flex: 1; overflow: auto; position: relative; background: var(--paper); }
+.board-timeline-scroll { flex: 1; overflow: auto; overflow-x: scroll; position: relative; background: var(--paper); }
+/* Some browsers (e.g. Chrome on Omarchy) fade scrollbars out when idle. Styling
+   it ourselves keeps it visible all the time. */
+.board-timeline-scroll::-webkit-scrollbar { width: 14px; height: 14px; }
+.board-timeline-scroll::-webkit-scrollbar-track, .board-timeline-scroll::-webkit-scrollbar-corner { background: var(--paper-alt); }
+.board-timeline-scroll::-webkit-scrollbar-thumb { background: var(--ink-faint); border: 3px solid var(--paper-alt); border-radius: 7px; }
+.board-timeline-scroll::-webkit-scrollbar-thumb:hover { background: var(--ink-soft); }
 .board-timeline-inner { position: relative; }
 .board-row-bg { position: absolute; left: 0; right: 0; border-bottom: 1px solid var(--line); }
 .board-row-bg.alt { background: rgba(28,37,48,0.015); }
@@ -165,23 +198,20 @@
   box-shadow: inset 0 0 0 1px rgba(28,37,48,0.15);
   cursor: pointer; user-select: none;
 }
-.board-bar .fill { position: absolute; top: 0; left: 0; bottom: 0; background: rgba(255,255,255,0.55); }
 .board-bar .tag { position: relative; padding: 0 7px; font-size: 10.5px; font-weight: 600; color: #fff;
   white-space: nowrap; text-shadow: 0 1px 1px rgba(0,0,0,0.15); pointer-events: none; }
 .board-bar .status-strip { position: absolute; top: 0; left: 0; right: 0; height: 3px; }
-/* Funding split. --bar-color is set on the bar (or the slider group); the
-   legend has no project color, so it falls back to a neutral one. */
+/* Funding types. --bar-color is set on the bar (or the task form); the
+   trackers have no project color, so they fall back to a neutral one. */
 .funding.obligated { background: var(--bar-color, var(--ink-soft)); }
 .funding.allocated { background: var(--bar-color, var(--ink-soft)); opacity: 0.45; }
-.funding.unfunded { /* rows of dashes: colored stripes, cut into dashes by white gaps */
-  background:
-    repeating-linear-gradient(to right, transparent 0 8px, #fff 8px 12px),
-    repeating-linear-gradient(to bottom, #fff 0 2px, var(--bar-color, var(--ink-soft)) 2px 4px);
+.funding.unfunded { /* 45-degree stripes of the base color and white */
+  background: repeating-linear-gradient(45deg, var(--bar-color, var(--ink-soft)) 0 4px, #fff 4px 8px);
 }
+.funding-swatch .funding.unfunded { background: repeating-linear-gradient(45deg, var(--bar-color, var(--ink-soft)) 0 2px, #fff 2px 4px); } /* finer, to read at this size */
 .board-bar.funded { background: #fff; }
 .board-bar .funding { position: relative; height: 100%; flex-shrink: 0; }
-.board-bar.funded .tag { position: absolute; left: 4px; padding: 1px 4px; border-radius: 2px; background: rgba(28,37,48,0.72); } /* backing keeps the label readable over dashes; neutral so it can't pass for "obligated" */
-.board-bar .progress-line { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--ink); }
+.board-bar.funded .tag { position: absolute; left: 4px; padding: 1px 4px; border-radius: 2px; background: rgba(28,37,48,0.72); } /* backing keeps the label readable over stripes; neutral so it can't pass for "obligated" */
 .funding-swatch { width: 16px; height: 10px; flex-shrink: 0; display: inline-block; background: #fff; box-shadow: 0 0 0 1px var(--line-strong); }
 .funding-swatch .funding { display: block; height: 100%; }
 .board-bar.complete { opacity: 0.62; }
@@ -272,11 +302,15 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 
 /* ---------- Drawer (docked sidebar) ---------- */
 .board-drawer {
-  width: 0; flex-shrink: 0; overflow: hidden; background: var(--panel);
-  border-left: 1px solid var(--line-strong);
-  display: flex; flex-direction: column; min-height: 0;
+  position: absolute; top: 0; bottom: 0; left: 280px; width: 360px; box-sizing: border-box; /* left = width of the project/task list */
+  display: none; flex-direction: column; overflow: hidden;
+  background: var(--panel); border-right: 1px solid var(--line-strong);
 }
-.board-drawer.open { width: 360px; }
+.board-drawer.open { display: flex; }
+/* Make room for it, moving the date headings and timeline by the same amount. */
+.board-drawer.open ~ .board-header .board-tl-head-scroll,
+.board-drawer.open ~ .board-body .board-timeline-scroll,
+.board-drawer.open ~ .board-track .board-track-scroll { margin-left: 360px; }
 .board-drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
 .board-drawer-head h3 { margin: 0; font-size: 14px; font-weight: 700; flex: 1; }
 .board-drawer-close { background: none; border: none; font-size: 16px; color: var(--ink-soft); cursor: pointer; padding: 2px 6px; }
@@ -327,14 +361,19 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .board-drawer-foot .btn { flex: 1; justify-content: center; }
 .board-error-text { color: var(--risk); font-size: 11.5px; margin-top: 4px; }
 
-/* ---------- Funding sliders ---------- */
-.board-funding .head { display: flex; justify-content: space-between; align-items: baseline; }
-.board-funding .head button { background: none; border: none; padding: 0; font: inherit; font-size: 11px; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
-.board-funding .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.board-funding .row label { width: 62px; flex-shrink: 0; margin: 0; font-size: 11.5px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink); }
-.board-funding .row input[type="range"] { flex: 1; min-width: 0; width: auto; padding: 0; border: none; background: none; accent-color: var(--bar-color); }
-.board-funding .row output { width: 104px; flex-shrink: 0; text-align: right; font-size: 11px; font-family: 'IBM Plex Mono', monospace; color: var(--ink-soft); }
-.board-funding.unset .row { opacity: 0.6; }
+/* ---------- Funding amount + type (task form) ---------- */
+.board-funding .types { display: flex; gap: 14px; margin-top: 8px; }
+.board-field.board-funding .types label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink); cursor: pointer; }
+.board-funding .types input { width: auto; margin: 0; padding: 0; accent-color: var(--ink); }
+.board-money-check { display: flex; flex-direction: column; gap: 6px; margin-top: -6px; font-size: 11.5px; line-height: 1.4; color: var(--ink-soft); }
+.board-money-check:empty { display: none; }
+.board-money-check .over { color: var(--risk); font-weight: 600; }
+.board-money-check .btn { align-self: flex-start; padding: 6px 10px; font-size: 12px; }
+.board-money-check table { color: var(--ink); }
+.board-money-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
+.board-money-table td { padding: 2px 0; }
+.board-money-table td:last-child { text-align: right; font-family: 'IBM Plex Mono', monospace; }
+.board-money-table .total td { font-weight: 700; border-top: 1px solid var(--line-strong); }
 
 /* ---------- Quick popup (add under a task / edit a marker) ---------- */
 .board-popup {
@@ -355,6 +394,10 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .board-popup .types button:hover { background: var(--paper-alt); }
 .board-popup .types button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .board-popup .hint { font-size: 11px; color: var(--ink-soft); }
+.board-popup .roll-up-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.board-popup .roll-up-list > div { display: flex; justify-content: space-between; gap: 10px; }
+.board-popup .roll-up-list span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-popup .roll-up-list span:last-child { flex-shrink: 0; font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
 .board-popup .foot { display: flex; gap: 8px; }
 .board-popup .foot .btn { flex: 1; padding: 7px 8px; font-size: 12.5px; }
 .board-popup .board-error-text:empty { display: none; }

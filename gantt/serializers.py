@@ -3,7 +3,6 @@
 from rest_framework import serializers
 
 from .models import Task, TaskDependency, TaskMarker, TaskTransition
-from .validators import funding_split_error
 
 
 class TaskSerializer(serializers.ModelSerializer):
@@ -25,11 +24,8 @@ class TaskSerializer(serializers.ModelSerializer):
             "start_date",
             "end_date",
             "duration",
-            "progress",
             "budget",
-            "estimated_budget",
-            "obligated_pct",
-            "allocated_pct",
+            "funding_type",
             "status",
             "task_type",
             "assignee",
@@ -37,16 +33,6 @@ class TaskSerializer(serializers.ModelSerializer):
             "sort_order",
         ]
         read_only_fields = ["end_date"]
-
-    def validate(self, attrs):
-        # On a partial update, check against the values already stored.
-        error = funding_split_error(
-            attrs.get("obligated_pct", getattr(self.instance, "obligated_pct", None)),
-            attrs.get("allocated_pct", getattr(self.instance, "allocated_pct", None)),
-        )
-        if error:
-            raise serializers.ValidationError(error)
-        return attrs
 
 
 class TaskDependencySerializer(serializers.ModelSerializer):
@@ -68,7 +54,8 @@ class TaskTransitionSerializer(serializers.ModelSerializer):
 
 
 class TaskMarkerSerializer(serializers.ModelSerializer):
-    """Serializes a milestone/key-event/decision-point marker on a task."""
+    """Serializes a milestone/key-event/decision-point marker on a task, or on
+    the project itself when task is null."""
 
     class Meta:
         model = TaskMarker

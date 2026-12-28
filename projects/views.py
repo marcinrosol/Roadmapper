@@ -88,7 +88,7 @@ def portfolio_export_csv(request):
     )
     response = HttpResponse(content_type="text/csv")
     response["Content-Disposition"] = 'attachment; filename="portfolio-tasks.csv"'
-    write_tasks_csv(response, tasks, include_project=True)
+    write_tasks_csv(response, tasks, include_project=True, projects=projects)
     return response
 
 
