@@ -73,6 +73,11 @@
   border-bottom: 1px solid var(--line); background: var(--paper); flex-shrink: 0; }
 .board-stat { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; white-space: nowrap; }
 .board-money { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.board-money .totals { display: flex; flex-direction: column; gap: 5px; }
+.board-money .headline .n { font-size: 26px; font-weight: 700; line-height: 1.1; }
+.board-money .headline .l { font-size: 11.5px; font-weight: 700; color: var(--ink); }
+.board-money .sub { display: flex; align-items: center; gap: 6px 10px; }
+.board-money .sub .n { font-size: 13px; }
 .board-money .unsaved { font-size: 11.5px; font-style: italic; color: var(--ink-soft); }
 .board-money .roll-up-all { margin-left: auto; padding: 6px 10px; border: 1px solid var(--risk); border-radius: var(--radius); background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--risk); cursor: pointer; }
 .board-money .roll-up-all:hover { background: var(--risk); color: #fff; }
@@ -113,6 +118,18 @@
   font-size: 10.5px; font-weight: 500; color: var(--ink-soft); padding: 4px 0 0 6px; font-family: 'IBM Plex Mono', monospace; box-sizing: border-box; }
 
 .board-body { flex: 1; display: flex; min-height: 0; }
+/* % obligated by quarter, under the timeline and scrolled sideways with it (see
+   syncHeaderScroll). Laid out like .board-header, including the blank padding. */
+.board-track { display: flex; flex-shrink: 0; height: 34px; border-top: 1px solid var(--line-strong); background: var(--paper); }
+.board-track-label { width: 280px; box-sizing: border-box; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 12px;
+  border-right: 1px solid var(--line-strong); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--ink); }
+.board-track-label small { font-size: 10.5px; font-weight: 400; color: var(--ink-soft); }
+.board-track-scroll { flex: 1; overflow: hidden; }
+.board-track-inner { position: relative; height: 100%; padding-right: 40px; }
+.board-track-q { position: absolute; top: 0; bottom: 0; border-left: 1px solid var(--line-strong); box-sizing: border-box; }
+.board-track-q .fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ink-soft); opacity: 0.35; }
+.board-track-q .text { position: sticky; left: 8px; /* stays in view while its quarter is */ display: inline-block; margin-left: 8px; line-height: 33px; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
+.board-track-q .text b { font-family: 'IBM Plex Mono', monospace; font-size: 14px; color: var(--ink); }
 .board-label-scroll {
   width: 280px; box-sizing: border-box; flex-shrink: 0; overflow-y: auto; overflow-x: hidden;
   border-right: 1px solid var(--line-strong); background: var(--panel);
@@ -288,7 +305,8 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .board-drawer.open { display: flex; }
 /* Make room for it, moving the date headings and timeline by the same amount. */
 .board-drawer.open ~ .board-header .board-tl-head-scroll,
-.board-drawer.open ~ .board-body .board-timeline-scroll { margin-left: 360px; }
+.board-drawer.open ~ .board-body .board-timeline-scroll,
+.board-drawer.open ~ .board-track .board-track-scroll { margin-left: 360px; }
 .board-drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
 .board-drawer-head h3 { margin: 0; font-size: 14px; font-weight: 700; flex: 1; }
 .board-drawer-close { background: none; border: none; font-size: 16px; color: var(--ink-soft); cursor: pointer; padding: 2px 6px; }

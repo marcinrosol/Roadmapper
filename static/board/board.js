@@ -434,8 +434,8 @@
   // server's Project.budget follows the same rule.
   var FUNDING_LABEL = { obligated: 'Obligated', allocated: 'Allocated', unfunded: 'Unfunded' };
   // The funding being edited in the open form, before it's saved, so that every
-  // total above it can follow along: { key, amount, type }, plus the project and
-  // parent for a new task. `key` is formKey() of the task or project, or 'new'.
+  // total above it can follow along: { key, amount, type }, plus the project,
+  // parent and dates for a new task. `key` is formKey() of the task or project, or 'new'.
   var moneyDraft = null;
   function formKey(kind, id) { return id ? kind + id : 'new'; }
   // A task's or project's own amount and type, as currently typed or else saved.
@@ -457,6 +457,7 @@
     renderStats();
     renderLabels(lastRows);
     renderTimeline(lastRows, computeMarkerNumbers());
+    renderObligatedTrack();
   }
   function noMoney() { return { obligated: 0, allocated: 0, unfunded: 0 }; }
   function addMoney(a, b) { return { obligated: a.obligated + b.obligated, allocated: a.allocated + b.allocated, unfunded: a.unfunded + b.unfunded }; }
@@ -796,8 +797,59 @@
     var markerNumbers = computeMarkerNumbers();
     renderLabels(rows);
     renderTimeline(rows, markerNumbers);
+    renderObligatedTrack();
     renderMarkersPanel(markerNumbers);
     syncHeaderScroll();
+  }
+
+  // Every separate piece of money in the current view with the dates it covers:
+  // each task's or project's own amount, less what's already counted under it.
+  function datedMoney() {
+    var found = [];
+    function add(own, below, dates) {
+      var rest = cents(own.amount - allMoney(below));
+      if (rest > 0 && dates) found.push({ amount: rest, type: own.type, start: dates.start, end: dates.end });
+    }
+    projects.forEach(function (p) {
+      if (state.view !== 'portfolio' && p.id !== state.view) return;
+      add(ownFunding('project', p.id), projectTasksMoney(p.id), projectDates(p));
+      tasks.forEach(function (t) { if (t.project === p.id) add(ownFunding('task', t.id), subtaskMoney(t.id), taskRange(t.id)); });
+      if (moneyDraft && moneyDraft.key === 'new' && moneyDraft.project === p.id) add(moneyDraft, noMoney(), moneyDraft.dates);
+    });
+    return found;
+  }
+  // The strip under the timeline: for each fiscal quarter, how much of its total
+  // budget (obligated + allocated) is obligated. Money is spread evenly over the
+  // days of its task or project to work out how much falls in each quarter.
+  function renderObligatedTrack() {
+    var inner = document.getElementById('board-track-inner');
+    inner.style.width = state.range.totalWidth + 'px';
+    inner.innerHTML = '';
+    var pieces = datedMoney();
+    getQuarterSegments(state.range.start, state.range.end).forEach(function (seg) {
+      var money = noMoney();
+      pieces.forEach(function (m) {
+        var days = Math.max(dayDiff(m.start, m.end), 1); // something on a single day still counts
+        var from = Math.max(dayDiff(seg.start, m.start), 0);
+        var to = Math.min(dayDiff(seg.start, m.start) + days, dayDiff(seg.start, seg.end));
+        if (to > from) money[m.type] += m.amount * (to - from) / days;
+      });
+      var total = totalBudget(money), share = total > 0 ? money.obligated / total : 0;
+      // Only exactly none or all of it reads as 0% or 100%.
+      var pct = share > 0 && share < 0.01 ? '<1%' : (share < 1 ? Math.min(Math.round(share * 100), 99) : 100) + '%';
+      var name = 'Q' + seg.q + ' FY' + String(seg.fy).slice(-2);
+      var cell = document.createElement('div');
+      cell.className = 'board-track-q';
+      cell.style.left = xFor(seg.start) + 'px'; cell.style.width = (xFor(seg.end) - xFor(seg.start)) + 'px';
+      cell.title = name + ': ' + (total > 0 ? pct + ' obligated\n' + fmtBudget(money.obligated) + ' of ' + fmtBudget(total) + ' total budget' : 'no budget');
+      var fill = document.createElement('div'); fill.className = 'fill'; fill.style.width = share * 100 + '%';
+      cell.appendChild(fill);
+      var text = document.createElement('span'); text.className = 'text';
+      var strong = document.createElement('b'); strong.textContent = total > 0 ? pct : '—';
+      text.appendChild(strong); text.appendChild(document.createTextNode(' ' + name));
+      cell.appendChild(text);
+      inner.appendChild(cell);
+    });
   }
 
   // The task a marker is on, or else its project.
@@ -962,7 +1014,7 @@
     if (rollUpAll) rollUpAll.onclick = function () { openRollUpPopup(over, rollUpAll.getBoundingClientRect()); };
   }
   // Money trackers, laid out as the sum they are: obligated + allocated = total
-  // budget, + unfunded = total with unfunded. The swatches double as the key to
+  // budget (the headline), and under it + unfunded = total with unfunded. The swatches double as the key to
   // the bar styles. Whole dollars, so the figures visibly add up.
   function moneyHTML(money, overCount) {
     function part(kind) {
@@ -971,8 +1023,9 @@
     }
     function op(symbol) { return '<span class="op">' + symbol + '</span>'; }
     var total = totalBudget(money);
-    return '<div class="board-money">' + part('obligated') + op('+') + part('allocated') + op('=') + stat(fmtBudget(total), 'Total budget') +
-      op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') +
+    return '<div class="board-money">' + part('obligated') + op('+') + part('allocated') + op('=') +
+      '<div class="totals"><div class="headline">' + stat(fmtBudget(total), 'Total budget') + '</div>' +
+      '<div class="sub">' + op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') + '</div></div>' +
       (moneyDraft ? '<span class="unsaved">Not saved yet</span>' : '') +
       (overCount ? '<button type="button" class="roll-up-all" id="board-roll-up-all">⚠ ' + overCount + ' funding warning' + (overCount === 1 ? '' : 's') + ' · Roll up</button>' : '') + '</div>';
   }
@@ -1493,12 +1546,14 @@
     var ts = document.getElementById('board-timeline-scroll');
     var ls = document.getElementById('board-label-scroll');
     var hs = document.getElementById('board-tl-head-scroll');
+    var os = document.getElementById('board-track-scroll');
     var syncing = false;
     ts.onscroll = function () {
       if (syncing) return;
       syncing = true;
       ls.scrollTop = ts.scrollTop;
       hs.scrollLeft = ts.scrollLeft;
+      os.scrollLeft = ts.scrollLeft;
       syncing = false;
     };
     ls.onscroll = function () {
@@ -1684,6 +1739,7 @@
       setMoneyDraft(amount === null ? null : {
         key: formKey('task', t.id), amount: amount, type: body.querySelector('input[name="bf-funding"]:checked').value,
         project: projectId, parent: parentVal ? parseInt(parentVal, 10) : null,
+        dates: isNew ? { start: parseDate(document.getElementById('bf-start').value || t.start_date), end: parseDate(document.getElementById('bf-end').value || t.end_date) } : null,
       });
       refreshMoneyCheck();
     }
