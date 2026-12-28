@@ -32,7 +32,6 @@ class TaskApiTests(TestCase):
                 "name": "Design",
                 "start_date": "2026-07-10",
                 "duration": 5,
-                "progress": 0,
                 "parent": None,
             },
             content_type="application/json",
@@ -53,7 +52,6 @@ class TaskApiTests(TestCase):
                 "name": "Design",
                 "start_date": "2026-07-10",
                 "duration": 5,
-                "progress": 0,
                 "parent": None,
             },
             content_type="application/json",
@@ -238,7 +236,6 @@ class BoardExportImportTests(TestCase):
                 "parent": None,
                 "start_date": "2026-08-01",
                 "duration": 1,
-                "progress": 0,
             }
         ]
         export["projects"][0]["dependencies"] = []
@@ -294,61 +291,60 @@ class BoardExportImportTests(TestCase):
 
 
 class TaskFundingTests(TestCase):
-    """The obligated/allocated/unfunded split of a task's budget."""
+    """Each task's budget has one funding type; only obligated and allocated
+    money counts toward the project's total budget."""
 
     def setUp(self):
         self.owner = User.objects.create_user("owner", password="pass12345")
         self.project = Project.objects.create(name="Funded", owner=self.owner)
-        self.task = Task.objects.create(
-            project=self.project, name="Build", start_date=datetime.date(2026, 7, 1)
-        )
         self.client.login(username="owner", password="pass12345")
 
-    def patch(self, **data):
-        return self.client.patch(
-            f"/api/tasks/{self.task.pk}/", data=data, content_type="application/json"
+    def add(self, name, budget, funding_type, parent=None):
+        return Task.objects.create(
+            project=self.project,
+            name=name,
+            parent=parent,
+            start_date=datetime.date(2026, 7, 1),
+            budget=budget,
+            funding_type=funding_type,
         )
 
-    def test_not_recorded_by_default(self):
-        self.assertIsNone(self.task.unfunded_pct)
+    def test_total_budget_excludes_unfunded(self):
+        parent = self.add("Phase", 9999, "obligated")
+        self.add("A", 100, "obligated", parent)
+        self.add("B", 50, "allocated", parent)
+        self.add("C", 25, "unfunded", parent)
+        self.assertEqual(self.project.budget, 150)
 
-    def test_set_and_clear(self):
-        self.assertEqual(
-            self.patch(obligated_pct=50, allocated_pct=30).status_code, 200
-        )
-        self.task.refresh_from_db()
-        self.assertEqual(self.task.unfunded_pct, 20)
+    def test_set_via_api(self):
+        task = self.add("A", 100, "allocated")
+        url = f"/api/tasks/{task.pk}/"
 
-        self.assertEqual(
-            self.patch(obligated_pct=None, allocated_pct=None).status_code, 200
-        )
-        self.task.refresh_from_db()
-        self.assertIsNone(self.task.unfunded_pct)
+        def patch(value):
+            return self.client.patch(
+                url, data={"funding_type": value}, content_type="application/json"
+            ).status_code
 
-    def test_rejects_invalid_splits(self):
-        self.assertEqual(
-            self.patch(obligated_pct=80, allocated_pct=30).status_code, 400
-        )
-        self.assertEqual(self.patch(obligated_pct=50).status_code, 400)
-
-        self.patch(obligated_pct=50, allocated_pct=30)
-        self.assertEqual(self.patch(allocated_pct=60).status_code, 400)
+        self.assertEqual(patch("unfunded"), 200)
+        self.assertEqual(patch("nonsense"), 400)
+        task.refresh_from_db()
+        self.assertEqual(task.funding_type, "unfunded")
 
     def test_survives_export_and_import(self):
-        self.patch(obligated_pct=50, allocated_pct=30)
+        self.add("A", 100, "unfunded")
         data = json.loads(json.dumps(build_board_export([self.project])))
         import_board_data(self.owner, data)
-        task = self.project.tasks.get()
-        self.assertEqual((task.obligated_pct, task.allocated_pct), (50, 30))
+        self.assertEqual(self.project.tasks.get().funding_type, "unfunded")
 
-        del data["projects"][0]["tasks"][0]["obligated_pct"]
-        del data["projects"][0]["tasks"][0]["allocated_pct"]
+        exported_task = data["projects"][0]["tasks"][0]
+        del exported_task["funding_type"]  # as in older export files
         import_board_data(self.owner, data)
-        self.assertIsNone(self.project.tasks.get().obligated_pct)
+        self.assertEqual(self.project.tasks.get().funding_type, "allocated")
 
-    def test_import_rejects_invalid_split(self):
-        self.patch(obligated_pct=50, allocated_pct=30)
-        data = build_board_export([self.project])
-        data["projects"][0]["tasks"][0]["allocated_pct"] = 70
+        exported_task.update(budget="0", estimated_budget="75.00")
+        import_board_data(self.owner, data)
+        self.assertEqual(str(self.project.tasks.get().budget), "75.00")
+
+        exported_task["funding_type"] = "nonsense"
         with self.assertRaises(ValueError):
             import_board_data(self.owner, data)

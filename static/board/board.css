@@ -70,9 +70,12 @@
 .board-zoom button { width: 24px; height: 24px; border: 1px solid var(--line-strong); background: var(--paper); border-radius: 3px; cursor: pointer; }
 
 /* ---------- Stats + legend ---------- */
-.board-substrip { display: flex; align-items: center; gap: 24px; padding: 10px 20px;
+.board-substrip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding: 10px 20px;
   border-bottom: 1px solid var(--line); background: var(--paper); flex-shrink: 0; }
 .board-stat { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; white-space: nowrap; }
+.board-money { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.board-money .op { font-size: 15px; color: var(--ink-faint); }
+.board-money .l { display: flex; align-items: center; gap: 6px; }
 .board-stat .n { font-family: 'IBM Plex Mono', monospace; font-weight: 600; font-size: 15px; }
 .board-stat .l { font-size: 10.5px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.5px; }
 .board-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; margin-left: auto; font-size: 11px; color: var(--ink-soft); }
@@ -81,7 +84,7 @@
 
 /* ---------- Board ---------- */
 .board-main-row { flex: 1; display: flex; min-height: 0; }
-.board-wrapper { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.board-wrapper { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .board-header { display: flex; flex-shrink: 0; border-bottom: 1px solid var(--line-strong); background: var(--paper); }
 /* .board-corner and .board-label-scroll must be the same total width (hence
    border-box on both), or the date headings shift sideways relative to the
@@ -165,12 +168,11 @@
   box-shadow: inset 0 0 0 1px rgba(28,37,48,0.15);
   cursor: pointer; user-select: none;
 }
-.board-bar .fill { position: absolute; top: 0; left: 0; bottom: 0; background: rgba(255,255,255,0.55); }
 .board-bar .tag { position: relative; padding: 0 7px; font-size: 10.5px; font-weight: 600; color: #fff;
   white-space: nowrap; text-shadow: 0 1px 1px rgba(0,0,0,0.15); pointer-events: none; }
 .board-bar .status-strip { position: absolute; top: 0; left: 0; right: 0; height: 3px; }
-/* Funding split. --bar-color is set on the bar (or the slider group); the
-   legend has no project color, so it falls back to a neutral one. */
+/* Funding types. --bar-color is set on the bar (or the task form); the
+   trackers have no project color, so they fall back to a neutral one. */
 .funding.obligated { background: var(--bar-color, var(--ink-soft)); }
 .funding.allocated { background: var(--bar-color, var(--ink-soft)); opacity: 0.45; }
 .funding.unfunded { /* rows of dashes: colored stripes, cut into dashes by white gaps */
@@ -181,7 +183,6 @@
 .board-bar.funded { background: #fff; }
 .board-bar .funding { position: relative; height: 100%; flex-shrink: 0; }
 .board-bar.funded .tag { position: absolute; left: 4px; padding: 1px 4px; border-radius: 2px; background: rgba(28,37,48,0.72); } /* backing keeps the label readable over dashes; neutral so it can't pass for "obligated" */
-.board-bar .progress-line { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--ink); }
 .funding-swatch { width: 16px; height: 10px; flex-shrink: 0; display: inline-block; background: #fff; box-shadow: 0 0 0 1px var(--line-strong); }
 .funding-swatch .funding { display: block; height: 100%; }
 .board-bar.complete { opacity: 0.62; }
@@ -272,11 +273,14 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 
 /* ---------- Drawer (docked sidebar) ---------- */
 .board-drawer {
-  width: 0; flex-shrink: 0; overflow: hidden; background: var(--panel);
-  border-left: 1px solid var(--line-strong);
-  display: flex; flex-direction: column; min-height: 0;
+  position: absolute; top: 0; bottom: 0; left: 280px; width: 360px; box-sizing: border-box; /* left = width of the project/task list */
+  display: none; flex-direction: column; overflow: hidden;
+  background: var(--panel); border-right: 1px solid var(--line-strong);
 }
-.board-drawer.open { width: 360px; }
+.board-drawer.open { display: flex; }
+/* Make room for it, moving the date headings and timeline by the same amount. */
+.board-drawer.open ~ .board-header .board-tl-head-scroll,
+.board-drawer.open ~ .board-body .board-timeline-scroll { margin-left: 360px; }
 .board-drawer-head { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; align-items: center; }
 .board-drawer-head h3 { margin: 0; font-size: 14px; font-weight: 700; flex: 1; }
 .board-drawer-close { background: none; border: none; font-size: 16px; color: var(--ink-soft); cursor: pointer; padding: 2px 6px; }
@@ -327,14 +331,14 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .board-drawer-foot .btn { flex: 1; justify-content: center; }
 .board-error-text { color: var(--risk); font-size: 11.5px; margin-top: 4px; }
 
-/* ---------- Funding sliders ---------- */
-.board-funding .head { display: flex; justify-content: space-between; align-items: baseline; }
-.board-funding .head button { background: none; border: none; padding: 0; font: inherit; font-size: 11px; color: var(--ink-soft); text-decoration: underline; cursor: pointer; }
-.board-funding .row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.board-funding .row label { width: 62px; flex-shrink: 0; margin: 0; font-size: 11.5px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink); }
-.board-funding .row input[type="range"] { flex: 1; min-width: 0; width: auto; padding: 0; border: none; background: none; accent-color: var(--bar-color); }
-.board-funding .row output { width: 104px; flex-shrink: 0; text-align: right; font-size: 11px; font-family: 'IBM Plex Mono', monospace; color: var(--ink-soft); }
-.board-funding.unset .row { opacity: 0.6; }
+/* ---------- Funding amount + type (task form) ---------- */
+.board-funding .types { display: flex; gap: 14px; margin-top: 8px; }
+.board-field.board-funding .types label { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12px; font-weight: 500; text-transform: none; letter-spacing: 0; color: var(--ink); cursor: pointer; }
+.board-funding .types input { width: auto; margin: 0; padding: 0; accent-color: var(--ink); }
+.board-money-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
+.board-money-table td { padding: 2px 0; }
+.board-money-table td:last-child { text-align: right; font-family: 'IBM Plex Mono', monospace; }
+.board-money-table .total td { font-weight: 700; border-top: 1px solid var(--line-strong); }
 
 /* ---------- Quick popup (add under a task / edit a marker) ---------- */
 .board-popup {

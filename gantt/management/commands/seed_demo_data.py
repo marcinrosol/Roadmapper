@@ -10,9 +10,9 @@ from projects.models import Project
 User = get_user_model()
 
 # Each project is a deep example: several levels of task hierarchy, budgets on
-# every leaf (parents roll theirs up automatically), a spread of statuses/
-# progress so the timeline looks lived-in, and multiples of every marker type.
-# "children" nodes recurse; leaves carry budget/status/progress.
+# every leaf (parents roll theirs up automatically), a spread of statuses so the
+# timeline looks lived-in, and multiples of every marker type. "children" nodes
+# recurse; leaves carry budget/status, and "started" marks work under way.
 PROJECTS = [
     {
         "name": "Data Center Migration",
@@ -31,7 +31,7 @@ PROJECTS = [
                         "duration": 10,
                         "budget": 15000,
                         "status": "complete",
-                        "progress": 1.0,
+                        "started": True,
                     },
                     {
                         "name": "Vendor Selection",
@@ -44,7 +44,7 @@ PROJECTS = [
                                 "duration": 7,
                                 "budget": 5000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                             {
                                 "name": "Vendor Evaluation",
@@ -52,7 +52,7 @@ PROJECTS = [
                                 "duration": 14,
                                 "budget": 8000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                             {
                                 "name": "Contract Signed",
@@ -60,7 +60,7 @@ PROJECTS = [
                                 "duration": 5,
                                 "budget": 2000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                         ],
                     },
@@ -82,7 +82,7 @@ PROJECTS = [
                                 "duration": 20,
                                 "budget": 45000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                             {
                                 "name": "Firewall Configuration",
@@ -90,7 +90,7 @@ PROJECTS = [
                                 "duration": 15,
                                 "budget": 20000,
                                 "status": "at_risk",
-                                "progress": 0.4,
+                                "started": True,
                             },
                         ],
                     },
@@ -105,7 +105,7 @@ PROJECTS = [
                                 "duration": 25,
                                 "budget": 60000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                             {
                                 "name": "OS Imaging",
@@ -113,7 +113,7 @@ PROJECTS = [
                                 "duration": 12,
                                 "budget": 10000,
                                 "status": "on_track",
-                                "progress": 0.3,
+                                "started": True,
                             },
                             {
                                 "name": "Storage Array Setup",
@@ -121,7 +121,7 @@ PROJECTS = [
                                 "duration": 18,
                                 "budget": 35000,
                                 "status": "on_track",
-                                "progress": 0.1,
+                                "started": True,
                             },
                         ],
                     },
@@ -138,7 +138,6 @@ PROJECTS = [
                         "duration": 5,
                         "budget": 12000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Rollback Plan Validation",
@@ -146,7 +145,6 @@ PROJECTS = [
                         "duration": 10,
                         "budget": 8000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Production Cutover Window",
@@ -154,7 +152,6 @@ PROJECTS = [
                         "duration": 3,
                         "budget": 25000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                 ],
             },
@@ -169,7 +166,6 @@ PROJECTS = [
                         "duration": 15,
                         "budget": 18000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Documentation Handover",
@@ -177,7 +173,6 @@ PROJECTS = [
                         "duration": 8,
                         "budget": 6000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Go-Live Sign-off",
@@ -185,7 +180,6 @@ PROJECTS = [
                         "duration": 4,
                         "budget": 3000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                 ],
             },
@@ -273,7 +267,7 @@ PROJECTS = [
                         "duration": 15,
                         "budget": 20000,
                         "status": "complete",
-                        "progress": 1.0,
+                        "started": True,
                     },
                     {
                         "name": "Prototype Fabrication",
@@ -286,7 +280,7 @@ PROJECTS = [
                                 "duration": 10,
                                 "budget": 8000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                             {
                                 "name": "Functional Prototype Build",
@@ -294,7 +288,7 @@ PROJECTS = [
                                 "duration": 15,
                                 "budget": 35000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                         ],
                     },
@@ -304,7 +298,7 @@ PROJECTS = [
                         "duration": 3,
                         "budget": 4000,
                         "status": "complete",
-                        "progress": 1.0,
+                        "started": True,
                     },
                 ],
             },
@@ -324,7 +318,7 @@ PROJECTS = [
                                 "duration": 10,
                                 "budget": 6000,
                                 "status": "complete",
-                                "progress": 1.0,
+                                "started": True,
                             },
                             {
                                 "name": "Tooling Fabrication",
@@ -332,7 +326,7 @@ PROJECTS = [
                                 "duration": 40,
                                 "budget": 120000,
                                 "status": "at_risk",
-                                "progress": 0.55,
+                                "started": True,
                             },
                         ],
                     },
@@ -342,7 +336,7 @@ PROJECTS = [
                         "duration": 24,
                         "budget": 80000,
                         "status": "on_track",
-                        "progress": 0.2,
+                        "started": True,
                     },
                 ],
             },
@@ -357,7 +351,6 @@ PROJECTS = [
                         "duration": 21,
                         "budget": 45000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Regulatory Submission",
@@ -365,7 +358,6 @@ PROJECTS = [
                         "duration": 14,
                         "budget": 15000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Certification Approval",
@@ -373,7 +365,6 @@ PROJECTS = [
                         "duration": 12,
                         "budget": 5000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                 ],
             },
@@ -388,7 +379,6 @@ PROJECTS = [
                         "duration": 45,
                         "budget": 250000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Quality Audit",
@@ -396,7 +386,6 @@ PROJECTS = [
                         "duration": 12,
                         "budget": 20000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                 ],
             },
@@ -466,7 +455,7 @@ PROJECTS = [
                         "duration": 10,
                         "budget": 8000,
                         "status": "complete",
-                        "progress": 1.0,
+                        "started": True,
                     },
                     {
                         "name": "Furniture Selection",
@@ -474,7 +463,7 @@ PROJECTS = [
                         "duration": 18,
                         "budget": 25000,
                         "status": "complete",
-                        "progress": 1.0,
+                        "started": True,
                     },
                 ],
             },
@@ -489,7 +478,7 @@ PROJECTS = [
                         "duration": 8,
                         "budget": 12000,
                         "status": "complete",
-                        "progress": 1.0,
+                        "started": True,
                     },
                     {
                         "name": "Electrical & HVAC",
@@ -497,7 +486,7 @@ PROJECTS = [
                         "duration": 25,
                         "budget": 45000,
                         "status": "at_risk",
-                        "progress": 0.4,
+                        "started": True,
                     },
                     {
                         "name": "Flooring & Paint",
@@ -505,7 +494,7 @@ PROJECTS = [
                         "duration": 20,
                         "budget": 30000,
                         "status": "on_track",
-                        "progress": 0.1,
+                        "started": True,
                     },
                 ],
             },
@@ -520,7 +509,6 @@ PROJECTS = [
                         "duration": 10,
                         "budget": 25000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                     {
                         "name": "Final Walkthrough",
@@ -528,7 +516,6 @@ PROJECTS = [
                         "duration": 4,
                         "budget": 3000,
                         "status": "on_track",
-                        "progress": 0.0,
                     },
                 ],
             },
@@ -640,6 +627,14 @@ class Command(BaseCommand):
                     sort_counter=sort_counter,
                 ):
                     sort_counter["n"] += 1
+                    # Work under way has its money obligated; upcoming work
+                    # alternates so the examples show every funding type.
+                    if node.get("started"):
+                        funding_type = Task.FundingType.OBLIGATED
+                    elif sort_counter["n"] % 2:
+                        funding_type = Task.FundingType.ALLOCATED
+                    else:
+                        funding_type = Task.FundingType.UNFUNDED
                     task = Task.objects.create(
                         project=project,
                         parent=parent,
@@ -647,8 +642,8 @@ class Command(BaseCommand):
                         start_date=node["start_date"],
                         duration=node["duration"],
                         status=node.get("status", Task.Status.ON_TRACK),
-                        progress=node.get("progress", 0.0),
                         budget=node.get("budget", 0),
+                        funding_type=funding_type,
                         sort_order=sort_counter["n"],
                     )
                     by_name[node["name"]] = task

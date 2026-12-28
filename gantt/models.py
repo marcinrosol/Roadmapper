@@ -5,7 +5,6 @@ and point-in-time markers (milestones/key events/decision points)."""
 import datetime
 
 from django.conf import settings
-from django.core.validators import MaxValueValidator
 from django.db import models
 
 from projects.models import Project
@@ -27,6 +26,11 @@ class Task(models.Model):
         AT_RISK = "at_risk", "At risk"
         COMPLETE = "complete", "Complete"
 
+    class FundingType(models.TextChoices):
+        OBLIGATED = "obligated", "Obligated"
+        ALLOCATED = "allocated", "Allocated"
+        UNFUNDED = "unfunded", "Unfunded"
+
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="tasks")
     parent = models.ForeignKey(
         "self",
@@ -39,8 +43,10 @@ class Task(models.Model):
     start_date = models.DateField()
     duration = models.PositiveIntegerField(default=1, help_text="Duration in days")
     end_date = models.DateField(editable=False)
+    # Not shown or editable anywhere any more; kept so old values aren't lost.
     progress = models.FloatField(default=0.0)
     budget = models.DecimalField(max_digits=12, decimal_places=2, default=0, blank=True)
+    # Likewise unused: an estimate is now simply an allocated budget.
     estimated_budget = models.DecimalField(
         max_digits=12,
         decimal_places=2,
@@ -48,14 +54,11 @@ class Task(models.Model):
         blank=True,
         help_text="Placeholder/ballpark budget, independent of the actual budget above.",
     )
-    # How the budget is funded, as whole percentages. Whatever is neither
-    # obligated nor allocated is unfunded. Both are null until someone sets the
-    # split, so "not recorded" stays distinct from "entirely unfunded".
-    obligated_pct = models.PositiveSmallIntegerField(
-        null=True, blank=True, validators=[MaxValueValidator(100)]
-    )
-    allocated_pct = models.PositiveSmallIntegerField(
-        null=True, blank=True, validators=[MaxValueValidator(100)]
+    funding_type = models.CharField(
+        max_length=20,
+        choices=FundingType.choices,
+        default=FundingType.ALLOCATED,
+        help_text="Whether the task's budget is obligated, allocated or unfunded.",
     )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.ON_TRACK
@@ -79,13 +82,6 @@ class Task(models.Model):
 
     def __str__(self):
         return self.name
-
-    @property
-    def unfunded_pct(self):
-        """The rest of the budget, or None if no funding split is recorded."""
-        if self.obligated_pct is None or self.allocated_pct is None:
-            return None
-        return 100 - self.obligated_pct - self.allocated_pct
 
     def save(self, *args, **kwargs):
         """Recompute end_date from start_date + duration on every save, so it

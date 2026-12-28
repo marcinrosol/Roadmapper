@@ -13,7 +13,6 @@ from projects.models import Project
 from projects.permissions import user_can_edit_project
 
 from .models import Task, TaskDependency, TaskMarker, TaskTransition
-from .validators import funding_split_error
 
 User = get_user_model()
 
@@ -28,12 +27,8 @@ CSV_HEADERS = [
     "Start",
     "End",
     "Status",
-    "Progress %",
     "Budget",
-    "Estimated Budget",
-    "Obligated %",
-    "Allocated %",
-    "Unfunded %",
+    "Funding",
     "Markers",
     "Depends On",
 ]
@@ -56,13 +51,8 @@ def _task_row(task, include_project):
         task.start_date.isoformat(),
         task.end_date.isoformat(),
         task.get_status_display(),
-        round((task.progress or 0) * 100),
         str(task.budget),
-        str(task.estimated_budget),
-        *(
-            "" if pct is None else pct
-            for pct in (task.obligated_pct, task.allocated_pct, task.unfunded_pct)
-        ),
+        task.get_funding_type_display(),
         markers,
         depends_on,
     ]
@@ -103,11 +93,8 @@ def build_project_export(project):
                 "parent": t.parent_id,
                 "start_date": t.start_date.isoformat(),
                 "duration": t.duration,
-                "progress": t.progress,
                 "budget": str(t.budget),
-                "estimated_budget": str(t.estimated_budget),
-                "obligated_pct": t.obligated_pct,
-                "allocated_pct": t.allocated_pct,
+                "funding_type": t.funding_type,
                 "status": t.status,
                 "task_type": t.task_type,
                 "assignee_username": t.assignee.username if t.assignee_id else None,
@@ -225,24 +212,21 @@ def _import_one_project(user, pdata):
                     f"Assignee '{username}' not found; task '{tdata.get('name')}' left unassigned."
                 )
         try:
+            budget = Decimal(str(tdata.get("budget") or 0))
+            if not budget:
+                # Older files could have an estimate instead of a budget.
+                budget = Decimal(str(tdata.get("estimated_budget") or 0))
             # Absent in files exported before funding was tracked.
-            obligated, allocated = (
-                None if tdata.get(key) is None else int(tdata[key])
-                for key in ("obligated_pct", "allocated_pct")
-            )
-            funding_error = funding_split_error(obligated, allocated)
-            if funding_error:
-                raise ValueError(funding_error)
+            funding_type = tdata.get("funding_type") or Task.FundingType.ALLOCATED
+            if funding_type not in Task.FundingType.values:
+                raise ValueError(f"unknown funding type '{funding_type}'")
             task = Task.objects.create(
                 project=project,
                 name=tdata.get("name") or "Untitled task",
                 start_date=datetime.date.fromisoformat(tdata["start_date"]),
                 duration=tdata.get("duration", 1),
-                progress=tdata.get("progress", 0),
-                budget=Decimal(str(tdata.get("budget") or 0)),
-                estimated_budget=Decimal(str(tdata.get("estimated_budget") or 0)),
-                obligated_pct=obligated,
-                allocated_pct=allocated,
+                budget=budget,
+                funding_type=funding_type,
                 status=tdata.get("status") or Task.Status.ON_TRACK,
                 task_type=tdata.get("task_type") or Task.TaskType.TASK,
                 assignee=assignee,

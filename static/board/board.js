@@ -15,7 +15,7 @@
    * At a glance, it renders:
    *  - a "portfolio" view (all projects) and a per-project drill-in view,
    *  - a left-hand task tree with recursive parent/child hierarchy, where
-   *    summary rows roll up their children's dates/progress/budget/status,
+   *    summary rows roll up their children's dates/budget/status,
    *  - a right-hand timeline with dependency arrows (solid) and cross-task
    *    "transition" arrows (dashed), plus milestones/key events/decision
    *    points ("markers"), drawn on their task's bar and listed on their own
@@ -234,7 +234,6 @@
   /* ============ accessors ============ */
   function taskStartDate(t) { return parseDate(t.start_date); }
   function taskEndDate(t) { return parseDate(t.end_date); }
-  function taskProgressPct(t) { return Math.round((t.progress || 0) * 100); } // API stores progress as 0..1
   function taskParentId(t) { return t.parent; }
   function taskProjectId(t) { return t.project; }
 
@@ -378,9 +377,9 @@
   }
 
   // ---- Recursive rollup functions ----
-  // A "summary" task (one with children) has no start/end/progress/budget/
+  // A "summary" task (one with children) has no start/end/budget/
   // status of its own in any meaningful sense — the four functions below
-  // (taskRange, taskProgress, taskBudgetRollup, taskStatusRollup) derive
+  // (taskRange, taskMoney, taskStatusRollup) derive
   // those values on the fly by recursing down to its leaf descendants and
   // aggregating. They're called every render (rendering is cheap enough
   // that caching hasn't been needed) and share the same shape: a leaf task
@@ -406,31 +405,6 @@
     });
     return { start: mn, end: mx };
   }
-  // Rolled-up progress percentage: a summary task's progress is the plain
-  // (unweighted) average of its children's rolled-up progress — a task with
-  // ten small subtasks and one big one still averages them equally.
-  function taskProgress(taskId, depthGuard) {
-    depthGuard = depthGuard || 0;
-    var t = taskById[taskId];
-    if (!t) return 0;
-    var kids = childrenOf(taskId);
-    if (kids.length === 0 || depthGuard > 20) return taskProgressPct(t);
-    var sum = 0;
-    kids.forEach(function (k) { sum += taskProgress(k.id, depthGuard + 1); });
-    return Math.round(sum / kids.length);
-  }
-  // Rolled-up budget: sum of all descendant leaves' budgets (unlike progress,
-  // budget rolls up additively, not as an average).
-  function taskBudgetRollup(taskId, depthGuard) {
-    depthGuard = depthGuard || 0;
-    var t = taskById[taskId];
-    if (!t) return 0;
-    var kids = childrenOf(taskId);
-    if (kids.length === 0 || depthGuard > 20) return parseFloat(t.budget || 0);
-    var sum = 0;
-    kids.forEach(function (k) { sum += taskBudgetRollup(k.id, depthGuard + 1); });
-    return sum;
-  }
   // Rolled-up status: worst-case aggregation, not an average — a summary
   // task is 'at_risk' if *any* descendant is at_risk (risk is contagious
   // upward), 'complete' only if *every* descendant is complete, and
@@ -447,34 +421,42 @@
     return 'on_track';
   }
 
-  // Funding split of a set of leaf tasks as whole percentages totalling 100
-  // ({ obligated, allocated, unfunded }), weighted by budget. Returns null if
-  // none of them has a split recorded; once at least one does, the others count
-  // as unfunded, so a rollup never looks better funded than it's known to be.
-  function fundingOf(leaves) {
-    if (!leaves.some(function (t) { return t.obligated_pct !== null; })) return null;
-    var hasBudget = leaves.some(function (t) { return parseFloat(t.budget || 0) > 0; });
-    var total = 0, obligated = 0, allocated = 0;
-    leaves.forEach(function (t) {
-      var weight = hasBudget ? parseFloat(t.budget || 0) : 1;
-      total += weight;
-      obligated += weight * (t.obligated_pct || 0);
-      allocated += weight * (t.allocated_pct || 0);
-    });
-    obligated = Math.round(obligated / total);
-    allocated = Math.min(Math.round(allocated / total), 100 - obligated);
-    return { obligated: obligated, allocated: allocated, unfunded: 100 - obligated - allocated };
-  }
-  function taskFunding(taskId) {
-    if (isLeaf(taskId)) return fundingOf([taskById[taskId]]);
-    return fundingOf(descendantIds(taskId).filter(isLeaf).map(function (id) { return taskById[id]; }));
-  }
-  function projectFunding(pid) {
-    return fundingOf(tasks.filter(function (t) { return t.project === pid && isLeaf(t.id); }));
-  }
+  // ---- Money ----
+  // Each leaf task has one amount (budget) with one funding type. Obligated +
+  // allocated is the total budget; unfunded money is on top of that.
   var FUNDING_LABEL = { obligated: 'Obligated', allocated: 'Allocated', unfunded: 'Unfunded' };
-  function fundingText(f) {
-    return Object.keys(FUNDING_LABEL).map(function (k) { return FUNDING_LABEL[k] + ' ' + f[k] + '%'; }).join(' · ');
+  // Dollars per funding type across a set of leaf tasks.
+  function moneyOf(leaves) {
+    var money = { obligated: 0, allocated: 0, unfunded: 0 };
+    leaves.forEach(function (t) { money[t.funding_type] += parseFloat(t.budget || 0); });
+    return money;
+  }
+  function taskMoney(taskId) {
+    var ids = isLeaf(taskId) ? [taskId] : descendantIds(taskId).filter(isLeaf);
+    return moneyOf(ids.map(function (id) { return taskById[id]; }));
+  }
+  function projectMoney(pid) {
+    return moneyOf(tasks.filter(function (t) { return t.project === pid && isLeaf(t.id); }));
+  }
+  function totalBudget(money) { return money.obligated + money.allocated; }
+  function moneyText(money) {
+    return Object.keys(FUNDING_LABEL).map(function (k) { return FUNDING_LABEL[k] + ' ' + fmtBudget(money[k]); }).join(' · ');
+  }
+  // The trackers as a small table, for the read-only sections of the drawers.
+  function moneyTableHTML(money) {
+    function row(label, amount, cls) { return '<tr' + (cls ? ' class="' + cls + '"' : '') + '><td>' + label + '</td><td>' + fmtBudget(amount) + '</td></tr>'; }
+    return '<table class="board-money-table">' +
+      row('Obligated', money.obligated) + row('Allocated', money.allocated) + row('Total budget', totalBudget(money), 'total') +
+      row('Unfunded', money.unfunded) + row('Total with unfunded', totalBudget(money) + money.unfunded, 'total') + '</table>';
+  }
+  // Reads a typed amount: "25000", "$25,000", "25k", "1.5M". Blank is 0;
+  // returns null if it isn't a non-negative number.
+  function parseMoney(text) {
+    var match = /^\$?(\d+\.?\d*|\.\d+)([kmb]?)$/i.exec(text.replace(/[\s,]/g, ''));
+    if (!text.trim()) return 0;
+    if (!match) return null;
+    var scale = { k: 1e3, m: 1e6, b: 1e9 }[match[2].toLowerCase()] || 1;
+    return Math.round(parseFloat(match[1]) * scale * 100) / 100;
   }
 
   var STATUS_LABEL = { on_track: 'On track', at_risk: 'At risk', complete: 'Complete' };
@@ -608,31 +590,24 @@
   }
 
   /* ============ derived rows ============ */
-  // Aggregate stats for a project's row: date span and average progress
-  // across its top-level tasks' rolled-up values, plus a leaf-level at-risk
+  // Aggregate stats for a project's row: date span across its
+  // top-level tasks' rolled-up values, plus a leaf-level at-risk
   // count/total (used for the "X / Y at risk" stat and the project's own
   // summary bar).
   function projectStats(pid) {
     var topTasks = tasks.filter(function (t) { return t.project === pid && !t.parent; });
-    if (topTasks.length === 0) return { start: TODAY, end: TODAY, progress: 0, atrisk: 0, total: 0 };
-    var mn = null, mx = null, sum = 0;
+    if (topTasks.length === 0) return { start: TODAY, end: TODAY, atrisk: 0, total: 0 };
+    var mn = null, mx = null;
     topTasks.forEach(function (t) {
       var r = taskRange(t.id);
       if (mn === null || r.start < mn) mn = r.start;
       if (mx === null || r.end > mx) mx = r.end;
-      sum += taskProgress(t.id);
     });
     var leaves = tasks.filter(function (t) { return t.project === pid && isLeaf(t.id); });
     var atrisk = leaves.filter(function (t) { return t.status === 'at_risk'; }).length;
-    return { start: mn, end: mx, progress: Math.round(sum / topTasks.length), atrisk: atrisk, total: leaves.length };
+    return { start: mn, end: mx, atrisk: atrisk, total: leaves.length };
   }
-  // Project's total budget: sum of its top-level tasks' rolled-up budgets
-  // (each top-level task's rollup already sums its own subtree, so this
-  // isn't double-counting descendants).
-  function projectBudget(pid) {
-    var topTasks = tasks.filter(function (t) { return t.project === pid && !t.parent; });
-    return topTasks.reduce(function (sum, t) { return sum + taskBudgetRollup(t.id); }, 0);
-  }
+  function projectBudget(pid) { return totalBudget(projectMoney(pid)); }
 
   // Whether any descendant (at any depth) of taskId, or any marker on it or
   // them, matches the active filter — used so that filtering keeps a parent row visible (and
@@ -864,36 +839,47 @@
     ts.scrollLeft = Math.max(0, centerDay * state.pxPerDay - ts.clientWidth / 2);
   }
 
-  // Renders the stat strip (budget/progress/at-risk counts etc.) and legend
+  // Renders the stat strip (money, at-risk counts etc.) and legend
   // for the current view — portfolio-wide totals or a single project's stats.
   function renderStats() {
     var el = document.getElementById('board-stat-strip');
     var filtering = activeFilter();
     if (state.view === 'portfolio') {
-      var totalBudget = projects.reduce(function (s, p) { return s + projectBudget(p.id); }, 0);
       var leafAll = tasks.filter(function (t) { return isLeaf(t.id); });
       var atRisk = leafAll.filter(function (t) { return t.status === 'at_risk'; }).length;
       var doneish = leafAll.filter(function (t) { return t.status === 'complete'; }).length;
       el.innerHTML =
         stat(projects.length, 'Projects') +
-        stat(fmtBudgetM(totalBudget), 'Combined budget') +
         stat(atRisk, 'Tasks at risk') +
         stat(doneish + ' / ' + leafAll.length, 'Tasks complete') +
         (filtering ? stat(tasks.filter(taskMatches).length + ' / ' + tasks.length, 'Matching filter') : '') +
-        legendHTML();
+        legendHTML() +
+        moneyHTML(moneyOf(tasks.filter(function (t) { return isLeaf(t.id); })));
     } else {
       var p = projectById[state.view];
       if (!p) { el.innerHTML = ''; return; }
       var pt = tasks.filter(function (t) { return t.project === p.id; });
       var s = projectStats(p.id);
       el.innerHTML =
-        stat(fmtBudgetM(projectBudget(p.id)), 'Budget') +
         stat(p.owner_name || '—', 'Owner') +
-        stat(s.progress + '%', 'Avg. progress') +
         stat(s.atrisk + ' / ' + s.total, 'At risk') +
         (filtering ? stat(pt.filter(taskMatches).length + ' / ' + pt.length, 'Matching filter') : '') +
-        legendHTML();
+        legendHTML() +
+        moneyHTML(projectMoney(p.id));
     }
+  }
+  // Money trackers, laid out as the sum they are: obligated + allocated = total
+  // budget, + unfunded = total with unfunded. The swatches double as the key to
+  // the bar styles. Whole dollars, so the figures visibly add up.
+  function moneyHTML(money) {
+    function part(kind) {
+      return '<div class="board-stat"><div class="n mono">' + fmtBudget(money[kind]) + '</div><div class="l">' +
+        '<span class="funding-swatch"><span class="funding ' + kind + '"></span></span>' + FUNDING_LABEL[kind] + '</div></div>';
+    }
+    function op(symbol) { return '<span class="op">' + symbol + '</span>'; }
+    var total = totalBudget(money);
+    return '<div class="board-money">' + part('obligated') + op('+') + part('allocated') + op('=') + stat(fmtBudget(total), 'Total budget') +
+      op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') + '</div>';
   }
   function stat(n, l) { return '<div class="board-stat"><div class="n mono">' + n + '</div><div class="l">' + l + '</div></div>'; } // one number+label tile in the stat strip
   // Legend HTML for the stat strip: status color key + marker symbol key,
@@ -901,8 +887,6 @@
   function legendHTML() {
     var crit = (state.showCritical && state.view !== 'portfolio') ?
       '<span class="item"><span class="board-dot" style="background:var(--critical)"></span>Critical path</span>' : '';
-    var funding = tasks.some(function (t) { return t.obligated_pct !== null && (state.view === 'portfolio' || t.project === state.view); }) ?
-      Object.keys(FUNDING_LABEL).map(function (k) { return '<span class="item"><span class="funding-swatch"><span class="funding ' + k + '"></span></span>' + FUNDING_LABEL[k] + '</span>'; }).join('') : '';
     return '<div class="board-legend">' +
       '<span class="item"><span class="board-dot" style="background:var(--ontrack)"></span>On track</span>' +
       '<span class="item"><span class="board-dot" style="background:var(--risk)"></span>At risk</span>' +
@@ -910,7 +894,6 @@
       '<span class="item">' + MARKER_TYPES.milestone.symbol + ' Milestone</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.key_event.color + '">' + MARKER_TYPES.key_event.symbol + '</span> Key event</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.decision_point.color + '">' + MARKER_TYPES.decision_point.symbol + '</span> Decision point</span>' +
-      funding +
       crit +
       '</div>';
   }
@@ -1284,7 +1267,7 @@
       var top = i * ROW_H;
       if (r.type === 'project') {
         var s = projectStats(r.project.id);
-        var bar = makeBar(projectColor(r.project), xFor(s.start), xFor(s.end) - xFor(s.start), top, s.progress, r.project.name, false, false, projectFunding(r.project.id));
+        var bar = makeBar(projectColor(r.project), xFor(s.start), xFor(s.end) - xFor(s.start), top, r.project.name, false, false, projectMoney(r.project.id));
         bar.classList.add('rollup');
         bar.onclick = function () { enterProject(r.project.id); };
         inner.appendChild(bar);
@@ -1293,16 +1276,15 @@
         var isCritTask = !!crit.taskIds[t.id];
         if (r.hasChildren) {
           var range = taskRange(t.id);
-          var prog = taskProgress(t.id);
           var x0s = xFor(range.start), x1s = xFor(range.end);
-          var sumBar = makeBar(projectColor(r.project), x0s, Math.max(x1s - x0s, state.pxPerDay * 0.6), top, prog, t.name, false, false, taskFunding(t.id));
+          var sumBar = makeBar(projectColor(r.project), x0s, Math.max(x1s - x0s, state.pxPerDay * 0.6), top, t.name, false, false, taskMoney(t.id));
           sumBar.classList.add('rollup');
           if (isCritTask) sumBar.classList.add('critical');
           sumBar.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(sumBar);
         } else {
           var x0 = xFor(taskStartDate(t)), x1 = xFor(taskEndDate(t));
-          var bar2 = makeBar(projectColor(r.project), x0, Math.max(x1 - x0, state.pxPerDay * 0.6), top, taskProgressPct(t), t.name, true, t.status, taskFunding(t.id));
+          var bar2 = makeBar(projectColor(r.project), x0, Math.max(x1 - x0, state.pxPerDay * 0.6), top, t.name, true, t.status, taskMoney(t.id));
           if (isCritTask) bar2.classList.add('critical');
           bar2.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(bar2);
@@ -1333,36 +1315,28 @@
   }
 
   // Builds one Gantt bar element (used for both leaf task bars and
-  // project/summary rollup bars): a colored track with a lighter "fill"
-  // overlay covering the *incomplete* portion (100-progress%), an optional
-  // status-color strip along the top for leaf tasks, and a text tag. If a
-  // funding split is given (see fundingOf), the bar shows that instead: solid =
-  // obligated, see-through = allocated, dashes = unfunded, with progress as a
-  // thin line along the bottom, since fading would look like "allocated".
-  function makeBar(color, left, width, top, progress, label, showStatus, status, funding) {
+  // project/summary rollup bars), with a status-color strip along the top for
+  // leaf tasks and a text tag. If it has any money (see moneyOf), the bar shows
+  // how that's funded: solid = obligated, see-through = allocated, dashes =
+  // unfunded. Otherwise it's plain.
+  function makeBar(color, left, width, top, label, showStatus, status, money) {
     var bar = document.createElement('div');
     bar.className = 'board-bar' + (status === 'complete' ? ' complete' : '');
     bar.style.left = left + 'px'; bar.style.width = width + 'px'; bar.style.top = (top + 9) + 'px';
-    if (funding) {
+    var allMoney = money.obligated + money.allocated + money.unfunded;
+    if (allMoney > 0) {
       bar.classList.add('funded');
       bar.style.setProperty('--bar-color', color);
-      bar.title = label + ' · ' + progress + '% complete\n' + fundingText(funding);
+      bar.title = label + '\n' + moneyText(money);
       Object.keys(FUNDING_LABEL).forEach(function (kind) {
-        if (!funding[kind]) return;
+        if (!money[kind]) return;
         var seg = document.createElement('div');
         seg.className = 'funding ' + kind;
-        seg.style.width = funding[kind] + '%';
+        seg.style.width = (money[kind] / allMoney * 100) + '%';
         bar.appendChild(seg);
       });
-      var line = document.createElement('div');
-      line.className = 'progress-line'; line.style.width = progress + '%';
-      bar.appendChild(line);
     } else {
       bar.style.background = color;
-      var fill = document.createElement('div');
-      fill.className = 'fill';
-      fill.style.width = (100 - progress) + '%'; fill.style.left = progress + '%';
-      bar.appendChild(fill);
     }
     if (showStatus && status) {
       var strip = document.createElement('div');
@@ -1372,7 +1346,7 @@
     }
     var tag = document.createElement('div');
     tag.className = 'tag';
-    tag.textContent = label + '  · ' + progress + '%';
+    tag.textContent = label;
     bar.appendChild(tag);
     return bar;
   }
@@ -1441,60 +1415,19 @@
     f.innerHTML = '<label for="' + id + '">' + label + '</label><input type="date" id="' + id + '" value="' + val + '">';
     return f;
   }
-  function fieldNumber(label, id, val) {
-    var f = document.createElement('div'); f.className = 'board-field';
-    f.innerHTML = '<label for="' + id + '">' + label + '</label><input type="number" id="' + id + '" value="' + val + '">';
+  // One free-text amount plus which kind of money it is.
+  function fieldFunding(budget, type, color) {
+    var f = document.createElement('div'); f.className = 'board-field board-funding';
+    f.style.setProperty('--bar-color', color);
+    var amount = parseFloat(budget || 0);
+    f.innerHTML = '<label for="bf-budget">Funding ($)</label>' +
+      '<input type="text" inputmode="decimal" id="bf-budget" placeholder="e.g. 25,000 or 25k" value="' + (amount ? amount.toLocaleString('en-US') : '') + '">' +
+      '<div class="types" role="radiogroup" aria-label="Funding type">' +
+      Object.keys(FUNDING_LABEL).map(function (k) {
+        return '<label><input type="radio" name="bf-funding" value="' + k + '"' + (k === type ? ' checked' : '') + '>' +
+          '<span class="funding-swatch"><span class="funding ' + k + '"></span></span>' + FUNDING_LABEL[k] + '</label>';
+      }).join('') + '</div>';
     return f;
-  }
-  // Three linked sliders splitting a budget into obligated/allocated/unfunded.
-  // They always total 100%: moving one takes from (or gives back to) unfunded
-  // first, and the unfunded slider trades with allocated first. Returns
-  // { el, value() }, where value() is null while no split is set.
-  function fieldFunding(initial, color, getBudget) {
-    var split = initial;
-    var el = document.createElement('div'); el.className = 'board-field board-funding';
-    el.style.setProperty('--bar-color', color);
-    var head = document.createElement('div'); head.className = 'head';
-    var label = document.createElement('label'); label.textContent = 'Funding';
-    var clear = document.createElement('button'); clear.type = 'button'; clear.textContent = 'Clear';
-    clear.onclick = function () { split = null; refresh(); };
-    head.appendChild(label); head.appendChild(clear);
-    el.appendChild(head);
-    var TRADE_ORDER = { obligated: ['unfunded', 'allocated'], allocated: ['unfunded', 'obligated'], unfunded: ['allocated', 'obligated'] };
-    var rows = {};
-    Object.keys(FUNDING_LABEL).forEach(function (kind) {
-      var row = document.createElement('div'); row.className = 'row';
-      row.innerHTML = '<span class="funding-swatch"><span class="funding ' + kind + '"></span></span>' +
-        '<label for="bf-' + kind + '">' + FUNDING_LABEL[kind] + '</label>' +
-        '<input type="range" id="bf-' + kind + '" min="0" max="100" step="1"><output for="bf-' + kind + '"></output>';
-      var input = row.querySelector('input');
-      input.oninput = function () {
-        split = split || { obligated: 0, allocated: 0, unfunded: 100 };
-        var next = parseInt(input.value, 10), change = next - split[kind];
-        split[kind] = next;
-        TRADE_ORDER[kind].forEach(function (other) {
-          var adjusted = Math.max(0, Math.min(100, split[other] - change));
-          change -= split[other] - adjusted;
-          split[other] = adjusted;
-        });
-        refresh();
-      };
-      rows[kind] = { input: input, output: row.querySelector('output') };
-      el.appendChild(row);
-    });
-    function refresh() {
-      var shown = split || { obligated: 0, allocated: 0, unfunded: 100 };
-      var budget = getBudget();
-      el.classList.toggle('unset', !split);
-      clear.style.visibility = split ? '' : 'hidden';
-      label.textContent = split ? 'Funding' : 'Funding (not set)';
-      Object.keys(rows).forEach(function (kind) {
-        rows[kind].input.value = shown[kind];
-        rows[kind].output.textContent = split ? shown[kind] + '%' + (budget > 0 ? ' · ' + fmtBudget(budget * shown[kind] / 100) : '') : '—';
-      });
-    }
-    refresh();
-    return { el: el, refresh: refresh, value: function () { return split; } };
   }
   function fieldSelect(label, id, val, opts) {
     var f = document.createElement('div'); f.className = 'board-field';
@@ -1509,10 +1442,10 @@
   // Opens the drawer as a create-or-edit form for a task (taskId null =
   // create; presetParentId pre-selects a parent when adding a subtask via
   // the "+" affordance on a row). Builds the whole form imperatively:
-  // name/assignee/parent fields, either editable schedule/budget/progress
+  // name/assignee/parent fields, either editable schedule/budget
   // fields (leaf task) or read-only calculated rollup summaries (summary
-  // task, since those values are derived — see taskRange/taskProgress/
-  // taskBudgetRollup/taskStatusRollup — not stored), a collapsible
+  // task, since those values are derived — see taskRange/
+  // taskMoney/taskStatusRollup — not stored), a collapsible
   // "Relationships" section (dependencies, transitions) for
   // existing tasks, and Save/Delete/Cancel buttons. Save writes the task
   // itself first, then reconciles both relationship lists against the server
@@ -1522,7 +1455,7 @@
   function openTaskDrawer(taskId, projectId, presetParentId) {
     var isNew = !taskId;
     var t = isNew
-      ? { id: null, project: projectId, parent: presetParentId || null, name: '', assignee: null, start_date: fmtDate(TODAY), end_date: fmtDate(addDays(TODAY, 14)), duration: 14, progress: 0, status: 'on_track', obligated_pct: null, allocated_pct: null }
+      ? { id: null, project: projectId, parent: presetParentId || null, name: '', assignee: null, start_date: fmtDate(TODAY), end_date: fmtDate(addDays(TODAY, 14)), duration: 14, status: 'on_track', budget: 0, funding_type: 'allocated' }
       : taskById[taskId];
     var editable = canEdit[projectId];
     var hasKids = !isNew && !isLeaf(t.id);
@@ -1549,46 +1482,31 @@
     var parentOpts = [['', '— Top-level task —']].concat(parentCandidates.map(function (x) { return [x.id, x.name]; }));
     body.appendChild(fieldSelect('Parent task', 'bf-parent', t.parent || '', parentOpts));
 
-    var fundingField = null; // leaf tasks only; a summary task's split is calculated
     if (hasKids) {
-      var range = taskRange(t.id), prog = taskProgress(t.id), st = taskStatusRollup(t.id);
+      var range = taskRange(t.id), st = taskStatusRollup(t.id);
       var info = document.createElement('div'); info.className = 'board-field';
       info.innerHTML = '<label>Schedule (calculated)</label>' +
         '<div style="font-size:12.5px;color:var(--ink);padding:9px 10px;background:var(--paper);border:1px solid var(--line);border-radius:3px;line-height:1.5;">' +
-        fmtShort(range.start) + ' → ' + fmtShort(range.end) + ' &middot; ' + prog + '% complete &middot; ' + (STATUS_LABEL[st] || st) +
+        fmtShort(range.start) + ' → ' + fmtShort(range.end) + ' &middot; ' + (STATUS_LABEL[st] || st) +
         '<br><span style="font-size:11px;color:var(--ink-faint)">Calculated from its subtasks. Edit them individually to change these dates.</span></div>';
       body.appendChild(info);
 
       var budgetInfo = document.createElement('div'); budgetInfo.className = 'board-field';
       budgetInfo.innerHTML = '<label>Budget (calculated)</label>' +
         '<div style="font-size:12.5px;color:var(--ink);padding:9px 10px;background:var(--paper);border:1px solid var(--line);border-radius:3px;line-height:1.5;">' +
-        fmtBudget(taskBudgetRollup(t.id)) +
-        '<br><span style="font-size:11px;color:var(--ink-faint)">Sum of its subtasks\' budgets.</span>' +
-        (taskFunding(t.id) ? '<br>' + fundingText(taskFunding(t.id)) : '') + '</div>';
+        moneyTableHTML(taskMoney(t.id)) +
+        '<span style="font-size:11px;color:var(--ink-faint)">Added up from its subtasks.</span></div>';
       body.appendChild(budgetInfo);
 
-      body.appendChild(fieldNumber('Estimated ($)', 'bf-estimated-budget', parseFloat(t.estimated_budget || 0)));
     } else {
       var row2 = document.createElement('div'); row2.className = 'board-row2';
       row2.appendChild(fieldDate('Start', 'bf-start', t.start_date));
       row2.appendChild(fieldDate('End', 'bf-end', t.end_date));
       body.appendChild(row2);
 
-      var row3 = document.createElement('div'); row3.className = 'board-row2';
-      row3.appendChild(fieldSelect('Status', 'bf-status', t.status, [['on_track', 'On track'], ['at_risk', 'At risk'], ['complete', 'Complete']]));
-      row3.appendChild(fieldNumber('Progress %', 'bf-progress', taskProgressPct(t)));
-      body.appendChild(row3);
+      body.appendChild(fieldSelect('Status', 'bf-status', t.status, [['on_track', 'On track'], ['at_risk', 'At risk'], ['complete', 'Complete']]));
 
-      var row4 = document.createElement('div'); row4.className = 'board-row2';
-      row4.appendChild(fieldNumber('Budget ($)', 'bf-budget', parseFloat(t.budget || 0)));
-      row4.appendChild(fieldNumber('Estimated ($)', 'bf-estimated-budget', parseFloat(t.estimated_budget || 0)));
-      body.appendChild(row4);
-
-      var budgetInput = row4.querySelector('#bf-budget');
-      fundingField = fieldFunding(fundingOf([t]), projectColor(projectById[projectId]), function () { return parseFloat(budgetInput.value) || 0; });
-      budgetInput.oninput = fundingField.refresh; // keeps the dollar amounts current
-      if (!editable) fundingField.el.querySelector('button').remove();
-      body.appendChild(fundingField.el);
+      body.appendChild(fieldFunding(t.budget, t.funding_type, projectColor(projectById[projectId])));
     }
 
     // "Relationships" is a collapsible section (dependencies/
@@ -1843,6 +1761,12 @@
     var saveBtn = document.createElement('button'); saveBtn.className = 'btn'; saveBtn.textContent = 'Save';
     saveBtn.onclick = function () {
       errorBox.textContent = '';
+      var budget = hasKids ? null : parseMoney(document.getElementById('bf-budget').value);
+      if (!hasKids && budget === null) {
+        errorBox.textContent = 'Enter the funding amount as a number, like 25000, $25,000 or 25k.';
+        document.getElementById('bf-budget').focus();
+        return;
+      }
       var parentVal = document.getElementById('bf-parent').value;
       var assigneeVal = document.getElementById('bf-assignee').value;
       var payload = {
@@ -1859,13 +1783,9 @@
         payload.start_date = startEl.value;
         payload.duration = Math.max(dayDiff(startDate, endDate), 0);
         payload.status = document.getElementById('bf-status').value;
-        payload.progress = Math.max(0, Math.min(100, parseInt(document.getElementById('bf-progress').value || '0', 10))) / 100;
-        payload.budget = Math.max(0, parseFloat(document.getElementById('bf-budget').value || '0'));
-        var split = fundingField.value();
-        payload.obligated_pct = split ? split.obligated : null;
-        payload.allocated_pct = split ? split.allocated : null;
+        payload.budget = budget;
+        payload.funding_type = body.querySelector('input[name="bf-funding"]:checked').value;
       }
-      payload.estimated_budget = Math.max(0, parseFloat(document.getElementById('bf-estimated-budget').value || '0'));
 
       var savePromise = isNew ? Api.createTask(payload) : Api.updateTask(t.id, payload);
       savePromise.then(function (saved) {
@@ -2152,7 +2072,7 @@
       },
       onSubmit: function (v) {
         var create = v.type === 'task'
-          ? Api.createTask({ project: parent.project, parent: parent.id, name: v.name, start_date: fmtDate(dates.start), duration: dates.duration, progress: 0 })
+          ? Api.createTask({ project: parent.project, parent: parent.id, name: v.name, start_date: fmtDate(dates.start), duration: dates.duration })
               .then(function (task) { tasks.push(task); focusedTaskId = task.id; return '[data-task-id="' + task.id + '"]'; })
           : Api.createMarker({ project: parent.project, task: parent.id, marker_type: v.type, on_date: fmtDate(dates.markerDate), description: v.name })
               .then(function (m) { markers.push(m); focusedMarkerId = m.id; return '[data-marker-id="' + m.id + '"]'; });
@@ -2223,7 +2143,7 @@
     return Api.createProject(payload).then(function (saved) {
       projects.unshift(saved); // the API lists newest first; match it so the row doesn't move on reload
       rebuildIndexes();
-      return Api.createTask({ project: saved.id, name: 'Kickoff', start_date: fmtDate(TODAY), duration: 30, progress: 0 });
+      return Api.createTask({ project: saved.id, name: 'Kickoff', start_date: fmtDate(TODAY), duration: 30 });
     }).then(function (task) { tasks.push(task); rebuildIndexes(); });
   }
 
@@ -2240,8 +2160,8 @@
       var budgetInfo = document.createElement('div'); budgetInfo.className = 'board-field';
       budgetInfo.innerHTML = '<label>Budget (calculated)</label>' +
         '<div style="font-size:12.5px;color:var(--ink);padding:9px 10px;background:var(--paper);border:1px solid var(--line);border-radius:3px;line-height:1.5;">' +
-        fmtBudgetM(projectBudget(p.id)) +
-        '<br><span style="font-size:11px;color:var(--ink-faint)">Sum of this project\'s task budgets. Edit them individually to change this.</span></div>';
+        moneyTableHTML(projectMoney(p.id)) +
+        '<span style="font-size:11px;color:var(--ink-faint)">Added up from this project\'s tasks. Edit them individually to change this.</span></div>';
       body.appendChild(budgetInfo);
     }
     body.appendChild(fieldSelect('Status', 'bf-pstatus', p.status, [['active', 'Active'], ['on_hold', 'On hold'], ['completed', 'Completed'], ['archived', 'Archived']]));

@@ -16,14 +16,13 @@ class TaskAdmin(admin.ModelAdmin):
         "start_date",
         "end_date",
         "duration",
-        "progress",
         "budget",
-        "estimated_budget",
+        "funding_type",
         "status",
         "task_type",
         "assignee",
     )
-    list_filter = ("project", "status", "task_type")
+    list_filter = ("project", "status", "funding_type", "task_type")
     search_fields = ("name",)
 
 

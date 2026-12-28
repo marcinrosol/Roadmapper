@@ -49,12 +49,13 @@ class Project(models.Model):
 
     @property
     def budget(self):
-        """Sum of leaf tasks' budgets — summary/parent tasks are excluded so their
+        """Total budget: the obligated and allocated money of leaf tasks. Unfunded
+        amounts aren't part of it. Summary/parent tasks are excluded so their
         (unused) own budget value doesn't double-count what their subtasks total."""
-        total = self.tasks.filter(children__isnull=True).aggregate(total=Sum("budget"))[
-            "total"
-        ]
-        return total or 0
+        funded = self.tasks.filter(children__isnull=True).exclude(
+            funding_type="unfunded"
+        )
+        return funded.aggregate(total=Sum("budget"))["total"] or 0
 
 
 class ProjectMembership(models.Model):
