@@ -455,6 +455,10 @@
     if (!amount || isLeaf(taskId)) return 0;
     return Math.max(cents(allMoney(subtaskMoney(taskId)) - amount), 0);
   }
+  // Tasks flagged by moneyOver in one project, or in all of them (pid null).
+  function tasksOver(pid) {
+    return tasks.filter(function (t) { return (pid === null || t.project === pid) && moneyOver(t.id) > 0; });
+  }
   function projectMoney(pid) {
     return tasks.filter(function (t) { return t.project === pid && !t.parent; })
       .reduce(function (sum, t) { return addMoney(sum, taskMoney(t.id)); }, noMoney());
@@ -865,6 +869,7 @@
   function renderStats() {
     var el = document.getElementById('board-stat-strip');
     var filtering = activeFilter();
+    var over = tasksOver(state.view === 'portfolio' ? null : state.view);
     if (state.view === 'portfolio') {
       var leafAll = tasks.filter(function (t) { return isLeaf(t.id); });
       var atRisk = leafAll.filter(function (t) { return t.status === 'at_risk'; }).length;
@@ -875,7 +880,7 @@
         stat(doneish + ' / ' + leafAll.length, 'Tasks complete') +
         (filtering ? stat(tasks.filter(taskMatches).length + ' / ' + tasks.length, 'Matching filter') : '') +
         legendHTML() +
-        moneyHTML(projects.reduce(function (sum, p) { return addMoney(sum, projectMoney(p.id)); }, noMoney()));
+        moneyHTML(projects.reduce(function (sum, p) { return addMoney(sum, projectMoney(p.id)); }, noMoney()), over.length);
     } else {
       var p = projectById[state.view];
       if (!p) { el.innerHTML = ''; return; }
@@ -886,13 +891,15 @@
         stat(s.atrisk + ' / ' + s.total, 'At risk') +
         (filtering ? stat(pt.filter(taskMatches).length + ' / ' + pt.length, 'Matching filter') : '') +
         legendHTML() +
-        moneyHTML(projectMoney(p.id));
+        moneyHTML(projectMoney(p.id), over.length);
     }
+    var rollUpAll = document.getElementById('board-roll-up-all');
+    if (rollUpAll) rollUpAll.onclick = function () { openRollUpPopup(over, rollUpAll.getBoundingClientRect()); };
   }
   // Money trackers, laid out as the sum they are: obligated + allocated = total
   // budget, + unfunded = total with unfunded. The swatches double as the key to
   // the bar styles. Whole dollars, so the figures visibly add up.
-  function moneyHTML(money) {
+  function moneyHTML(money, overCount) {
     function part(kind) {
       return '<div class="board-stat"><div class="n mono">' + fmtBudget(money[kind]) + '</div><div class="l">' +
         '<span class="funding-swatch"><span class="funding ' + kind + '"></span></span>' + FUNDING_LABEL[kind] + '</div></div>';
@@ -900,7 +907,8 @@
     function op(symbol) { return '<span class="op">' + symbol + '</span>'; }
     var total = totalBudget(money);
     return '<div class="board-money">' + part('obligated') + op('+') + part('allocated') + op('=') + stat(fmtBudget(total), 'Total budget') +
-      op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') + '</div>';
+      op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') +
+      (overCount ? '<button type="button" class="roll-up-all" id="board-roll-up-all">⚠ ' + overCount + ' funding warning' + (overCount === 1 ? '' : 's') + ' · Roll up</button>' : '') + '</div>';
   }
   function stat(n, l) { return '<div class="board-stat"><div class="n mono">' + n + '</div><div class="l">' + l + '</div></div>'; } // one number+label tile in the stat strip
   // Legend HTML for the stat strip: status color key + marker symbol key,
@@ -1062,9 +1070,8 @@
         row.appendChild(sw);
         var nm = document.createElement('span'); nm.className = 'name'; nm.textContent = r.project.name;
         row.appendChild(nm);
-        if (tasks.some(function (t) { return t.project === r.project.id && moneyOver(t.id) > 0; })) {
-          row.appendChild(overBadge('A task in this project has subtasks that add up to more than its funding.'));
-        }
+        var overInProject = tasksOver(r.project.id);
+        if (overInProject.length) row.appendChild(overBadge('Subtasks add up to more than the funding of: ' + overInProject.map(function (t) { return t.name; }).join(', ') + '. Click to roll up.', overInProject));
         var bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = fmtBudgetM(projectBudget(r.project.id));
         row.appendChild(bd);
         row.onclick = function () { enterProject(r.project.id); };
@@ -1102,7 +1109,7 @@
         var nm2 = document.createElement('span'); nm2.className = 'name task'; nm2.textContent = r.task.name;
         row.appendChild(nm2);
         var over = moneyOver(r.task.id);
-        if (over > 0) row.appendChild(overBadge('Subtasks add up to ' + fmtBudget(over) + ' more than this task\'s funding of ' + fmtBudget(r.task.budget) + '.'));
+        if (over > 0) row.appendChild(overBadge('Subtasks add up to ' + fmtBudget(over) + ' more than this task\'s funding of ' + fmtBudget(r.task.budget) + '. Click to roll up.', [r.task]));
         if (canEdit[r.project.id]) {
           var addSub = document.createElement('span');
           addSub.className = 'add-sub';
@@ -1124,10 +1131,13 @@
     }
   }
 
-  function overBadge(message) {
-    var el = document.createElement('span');
-    el.className = 'over-badge'; el.textContent = '⚠'; el.title = message;
-    el.setAttribute('role', 'img'); el.setAttribute('aria-label', message);
+  // Warning on a row whose task (or, for a project, tasks) has less funding
+  // than its subtasks add up to. Clicking it offers to roll those up.
+  function overBadge(message, overTasks) {
+    var el = document.createElement('button');
+    el.type = 'button'; el.className = 'over-badge'; el.textContent = '⚠'; el.title = message;
+    el.setAttribute('aria-label', message);
+    el.onclick = function (e) { e.stopPropagation(); openRollUpPopup(overTasks, el.getBoundingClientRect()); };
     return el;
   }
 
@@ -1554,6 +1564,11 @@
         else if (left === 0) line('✓ Matches its subtasks, which add up to ' + fmtBudget(sum) + '.');
         else if (left > 0) line('Subtasks add up to ' + fmtBudget(sum) + '. The other ' + fmtBudget(left) + ' counts as ' + FUNDING_LABEL[type].toLowerCase() + '.');
         else line('Subtasks add up to ' + fmtBudget(sum) + ', which is ' + fmtBudget(-left) + ' more than this. Totals use the subtasks.', true);
+        if (left < 0 && amount && editable) {
+          var rollUpBtn = document.createElement('button'); rollUpBtn.type = 'button'; rollUpBtn.className = 'btn secondary'; rollUpBtn.textContent = 'Roll up from subtasks';
+          rollUpBtn.onclick = function () { document.getElementById('bf-budget').value = ''; refreshMoneyCheck(); };
+          moneyCheck.appendChild(rollUpBtn);
+        }
       }
       var total = withOwnMoney(below, amount, type);
       var parent = taskById[document.getElementById('bf-parent').value];
@@ -2085,6 +2100,12 @@
     };
     form.onkeydown = function (e) { if (e.key === 'Escape' && !e.isComposing) closePopup(); };
 
+    placePopup(form, at);
+    nameInput.focus();
+  }
+
+  // Shows a popup beside `at`, kept within the window.
+  function placePopup(form, at) {
     // Inside #board-app so the theme's CSS variables apply.
     document.getElementById('board-app').appendChild(form);
     var w = form.offsetWidth, h = form.offsetHeight, gap = 8;
@@ -2093,7 +2114,56 @@
     form.style.left = Math.max(gap, Math.min(left, window.innerWidth - w - gap)) + 'px';
     form.style.top = Math.max(gap, Math.min(at.top - gap, window.innerHeight - h - gap)) + 'px';
     document.addEventListener('mousedown', onPopupOutsideClick, true);
-    nameInput.focus();
+  }
+
+  // Confirms and then rolls up the given tasks: clears each one's own amount,
+  // so it's simply the sum of its subtasks from then on. Totals don't change,
+  // since they already used the subtasks wherever those exceeded the amount.
+  function openRollUpPopup(overTasks, at) {
+    closePopup();
+    var form = popup = document.createElement('form');
+    form.className = 'board-popup';
+    form.setAttribute('role', 'dialog');
+    form.setAttribute('aria-label', 'Roll up funding');
+    var title = document.createElement('div'); title.className = 'title'; title.textContent = 'Roll up funding from subtasks';
+    form.appendChild(title);
+    var list = document.createElement('div'); list.className = 'roll-up-list';
+    overTasks.forEach(function (t) {
+      var line = document.createElement('div');
+      var name = document.createElement('span'); name.textContent = t.name; name.title = t.name;
+      var change = document.createElement('span'); change.textContent = fmtBudget(t.budget) + ' → ' + fmtBudget(allMoney(subtaskMoney(t.id)));
+      line.appendChild(name); line.appendChild(change);
+      list.appendChild(line);
+    });
+    form.appendChild(list);
+    var hint = document.createElement('div'); hint.className = 'hint';
+    hint.textContent = (overTasks.length === 1 ? 'It' : 'They') + ' will follow the subtasks from now on. Totals stay the same.';
+    form.appendChild(hint);
+    var foot = document.createElement('div'); foot.className = 'foot';
+    var go = document.createElement('button'); go.type = 'submit'; go.className = 'btn'; go.textContent = overTasks.length === 1 ? 'Roll up' : 'Roll up all ' + overTasks.length;
+    var cancel = document.createElement('button'); cancel.type = 'button'; cancel.className = 'btn secondary'; cancel.textContent = 'Cancel'; cancel.onclick = closePopup;
+    foot.appendChild(go); foot.appendChild(cancel);
+    form.appendChild(foot);
+    var errorBox = document.createElement('div'); errorBox.className = 'board-error-text';
+    form.appendChild(errorBox);
+    form.onkeydown = function (e) { if (e.key === 'Escape') closePopup(); };
+    form.onsubmit = function (e) {
+      e.preventDefault();
+      if (go.disabled) return;
+      go.disabled = true;
+      var failure = null;
+      // Each save stands alone, so one failing doesn't hide the ones that worked.
+      Promise.all(overTasks.map(function (t) {
+        return Api.updateTask(t.id, { budget: 0 }).then(function (saved) { Object.assign(t, saved); }, function (err) { failure = err; });
+      })).then(function () {
+        render();
+        if (!failure) { if (popup === form) closePopup(); return; }
+        go.disabled = false;
+        errorBox.textContent = failure.message;
+      });
+    };
+    placePopup(form, at);
+    go.focus();
   }
 
   function markerTypeOptions() {

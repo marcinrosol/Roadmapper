@@ -74,6 +74,8 @@
   border-bottom: 1px solid var(--line); background: var(--paper); flex-shrink: 0; }
 .board-stat { display: flex; flex-direction: column; gap: 1px; flex-shrink: 0; white-space: nowrap; }
 .board-money { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.board-money .roll-up-all { margin-left: auto; padding: 6px 10px; border: 1px solid var(--risk); border-radius: var(--radius); background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--risk); cursor: pointer; }
+.board-money .roll-up-all:hover { background: var(--risk); color: #fff; }
 .board-money .op { font-size: 15px; color: var(--ink-faint); }
 .board-money .l { display: flex; align-items: center; gap: 6px; }
 .board-stat .n { font-family: 'IBM Plex Mono', monospace; font-weight: 600; font-size: 15px; }
@@ -143,7 +145,8 @@
 }
 .board-row-label:hover .add-sub { opacity: 1; }
 .board-row-label .add-sub:hover { background: var(--line-strong); color: var(--ink); }
-.board-row-label .over-badge { flex-shrink: 0; font-size: 13px; line-height: 1; color: var(--risk); }
+.board-row-label .over-badge { flex-shrink: 0; padding: 4px; border: none; border-radius: 3px; background: none; font-size: 13px; line-height: 1; color: var(--risk); cursor: pointer; }
+.board-row-label .over-badge:hover { background: var(--line-strong); }
 .board-row-label .marker-symbol { width: 14px; flex-shrink: 0; text-align: center; font-size: 13px; line-height: 1; }
 
 .board-add-project-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding: 0 10px; box-sizing: border-box; }
@@ -338,6 +341,7 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .board-money-check { display: flex; flex-direction: column; gap: 6px; margin-top: -6px; font-size: 11.5px; line-height: 1.4; color: var(--ink-soft); }
 .board-money-check:empty { display: none; }
 .board-money-check .over { color: var(--risk); font-weight: 600; }
+.board-money-check .btn { align-self: flex-start; padding: 6px 10px; font-size: 12px; }
 .board-money-check table { color: var(--ink); }
 .board-money-table { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
 .board-money-table td { padding: 2px 0; }
@@ -363,6 +367,10 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .board-popup .types button:hover { background: var(--paper-alt); }
 .board-popup .types button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
 .board-popup .hint { font-size: 11px; color: var(--ink-soft); }
+.board-popup .roll-up-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.board-popup .roll-up-list > div { display: flex; justify-content: space-between; gap: 10px; }
+.board-popup .roll-up-list span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.board-popup .roll-up-list span:last-child { flex-shrink: 0; font-family: 'IBM Plex Mono', monospace; font-size: 11px; }
 .board-popup .foot { display: flex; gap: 8px; }
 .board-popup .foot .btn { flex: 1; padding: 7px 8px; font-size: 12.5px; }
 .board-popup .board-error-text:empty { display: none; }
