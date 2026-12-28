@@ -83,8 +83,11 @@
 .board-main-row { flex: 1; display: flex; min-height: 0; }
 .board-wrapper { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .board-header { display: flex; flex-shrink: 0; border-bottom: 1px solid var(--line-strong); background: var(--paper); }
+/* .board-corner and .board-label-scroll must be the same total width (hence
+   border-box on both), or the date headings shift sideways relative to the
+   timeline below them. */
 .board-corner {
-  width: 280px; flex-shrink: 0; border-right: 1px solid var(--line-strong); height: 58px;
+  width: 280px; box-sizing: border-box; flex-shrink: 0; border-right: 1px solid var(--line-strong); height: 58px;
   display: flex; align-items: flex-end; justify-content: space-between; padding: 6px 12px 8px;
   font-size: 10.5px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: 0.5px;
 }
@@ -93,7 +96,10 @@
   padding: 2px 4px; border: 1px solid var(--line-strong); border-radius: 3px; background: var(--paper);
 }
 .board-tl-head-scroll { overflow: hidden; flex: 1; position: relative; height: 58px; }
-.board-tl-head-inner { position: relative; height: 58px; }
+/* The header has no vertical scrollbar but the timeline can, which would stop
+   the header short of the timeline's last few pixels of horizontal scroll. The
+   blank padding (wider than any scrollbar) gives it room to keep up. */
+.board-tl-head-inner { position: relative; height: 58px; padding-right: 40px; }
 .board-fy-band { position: absolute; top: 0; height: 18px; border-left: 1px solid var(--line-strong);
   font-size: 11px; font-weight: 700; color: var(--ink); padding: 3px 0 0 6px; box-sizing: border-box; }
 .board-q-band { position: absolute; top: 18px; height: 18px; border-left: 1px solid var(--line);
@@ -103,7 +109,7 @@
 
 .board-body { flex: 1; display: flex; min-height: 0; }
 .board-label-scroll {
-  width: 280px; flex-shrink: 0; overflow-y: auto; overflow-x: hidden;
+  width: 280px; box-sizing: border-box; flex-shrink: 0; overflow-y: auto; overflow-x: hidden;
   border-right: 1px solid var(--line-strong); background: var(--panel);
   scrollbar-width: none; /* Firefox: hide this pane's own scrollbar */
 }
