@@ -18,7 +18,8 @@
    *    summary rows roll up their children's dates/progress/budget/status,
    *  - a right-hand timeline with dependency arrows (solid) and cross-task
    *    "transition" arrows (dashed), plus milestones/key events/decision
-   *    points ("markers"), each on its own row under the task it belongs to,
+   *    points ("markers"), drawn on their task's bar and listed on their own
+   *    rows under that task in the tree,
    *  - an optional critical-path highlight for the open project,
    *  - fiscal-year/quarter/month bands across the top of the timeline,
    *  - and docked drawers (sidebars) for creating/editing tasks and projects
@@ -42,7 +43,7 @@
   var PROJECT_COLORS = ['#3C6E9E', '#2E6E5E', '#C98A2C', '#6E4C8A', '#8A5A44', '#4C7A4C'];
 
   // Marker types attached to a task and anchored at a specific date. A marker's
-  // `description` is its name, shown on its own row under the task. Each type has a fixed semantic color,
+  // `description` is its name, shown on its own row under the task in the tree. Each type has a fixed semantic color,
   // the same regardless of which project the task belongs to.
   var MARKER_TYPES = {
     milestone: { symbol: '◆', color: '#D4AF00', label: 'Milestone' },
@@ -661,11 +662,10 @@
       var hasKids = !isLeaf(t.id);
       var taskMarkers = markersByTask[t.id] || [];
       // Markers sit directly under their task whenever it's visible, whether or
-      // not its subtasks are expanded. One hidden by a filter is drawn as a
-      // badge on the task's bar instead, so it never disappears entirely.
+      // not its subtasks are expanded. These rows are for the left-hand list:
+      // on the timeline a marker is drawn on its task's bar (see renderTimeline).
       var shown = filtering ? taskMarkers.filter(markerMatches) : taskMarkers;
-      var badges = taskMarkers.filter(function (m) { return shown.indexOf(m) === -1; });
-      rows.push({ type: 'task', task: t, project: project, depth: depth, hasChildren: hasKids, badges: badges });
+      rows.push({ type: 'task', task: t, project: project, depth: depth, hasChildren: hasKids });
       shown.slice().sort(markerDateCompare).forEach(function (m) {
         rows.push({ type: 'marker', marker: m, task: t, project: project, depth: depth + 1 });
       });
@@ -1288,9 +1288,7 @@
         bar.classList.add('rollup');
         bar.onclick = function () { enterProject(r.project.id); };
         inner.appendChild(bar);
-      } else if (r.type === 'marker') {
-        drawMarker(r.marker, r.project, top, false);
-      } else {
+      } else if (r.type === 'task') { // marker rows stay blank here; the marker is on its task's bar
         var t = r.task;
         var isCritTask = !!crit.taskIds[t.id];
         if (r.hasChildren) {
@@ -1309,7 +1307,7 @@
           bar2.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(bar2);
         }
-        r.badges.forEach(function (m) { drawMarker(m, r.project, top, isCritTask); });
+        (markersByTask[t.id] || []).forEach(function (m) { drawMarker(m, r.project, top, isCritTask); });
       }
     });
 
