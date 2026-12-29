@@ -824,30 +824,34 @@
     });
     return found;
   }
-  // The strip under the timeline: for each fiscal quarter, how much of its total
-  // budget (obligated + allocated) is obligated. Money is spread evenly over the
-  // days of its task or project to work out how much falls in each quarter.
+  // What everything in the current view adds up to.
+  function viewMoney() {
+    if (state.view !== 'portfolio') return projectMoney(state.view);
+    return projects.reduce(function (sum, p) { return addMoney(sum, projectMoney(p.id)); }, noMoney());
+  }
+  // The strip under the timeline: for each fiscal quarter, everything obligated
+  // from the start through the end of it, as a share of the whole total budget
+  // (obligated + allocated). Money is spread evenly over the days of its task or
+  // project to work out how much of it falls by then.
   function renderObligatedTrack() {
     var inner = document.getElementById('board-track-inner');
     inner.style.width = state.range.totalWidth + 'px';
     inner.innerHTML = '';
-    var pieces = datedMoney();
+    var pieces = datedMoney().filter(function (m) { return m.type === 'obligated'; });
+    var total = totalBudget(viewMoney());
     getQuarterSegments(state.range.start, state.range.end).forEach(function (seg) {
-      var money = noMoney();
-      pieces.forEach(function (m) {
+      var obligated = cents(pieces.reduce(function (sum, m) {
         var days = Math.max(dayDiff(m.start, m.end), 1); // something on a single day still counts
-        var from = Math.max(dayDiff(seg.start, m.start), 0);
-        var to = Math.min(dayDiff(seg.start, m.start) + days, dayDiff(seg.start, seg.end));
-        if (to > from) money[m.type] += m.amount * (to - from) / days;
-      });
-      var total = totalBudget(money), share = total > 0 ? money.obligated / total : 0;
+        return sum + m.amount * Math.min(Math.max(dayDiff(m.start, seg.end), 0) / days, 1);
+      }, 0));
+      var share = total > 0 ? obligated / total : 0;
       // Only exactly none or all of it reads as 0% or 100%.
       var pct = share > 0 && share < 0.01 ? '<1%' : (share < 1 ? Math.min(Math.round(share * 100), 99) : 100) + '%';
       var name = 'Q' + seg.q + ' FY' + String(seg.fy).slice(-2);
       var cell = document.createElement('div');
       cell.className = 'board-track-q';
       cell.style.left = xFor(seg.start) + 'px'; cell.style.width = (xFor(seg.end) - xFor(seg.start)) + 'px';
-      cell.title = name + ': ' + (total > 0 ? pct + ' obligated\n' + fmtBudget(money.obligated) + ' of ' + fmtBudget(total) + ' total budget' : 'no budget');
+      cell.title = name + ': ' + (total > 0 ? pct + ' obligated by the end of the quarter\n' + fmtBudget(obligated) + ' of ' + fmtBudget(total) + ' total budget' : 'no budget');
       var fill = document.createElement('div'); fill.className = 'fill'; fill.style.width = share * 100 + '%';
       cell.appendChild(fill);
       var text = document.createElement('span'); text.className = 'text';
@@ -1020,7 +1024,7 @@
         stat(doneish + ' / ' + leafAll.length, 'Tasks complete') +
         (filtering ? stat(tasks.filter(taskMatches).length + ' / ' + tasks.length, 'Matching filter') : '') +
         legendHTML() +
-        moneyHTML(projects.reduce(function (sum, p) { return addMoney(sum, projectMoney(p.id)); }, noMoney()), over.length);
+        moneyHTML(viewMoney(), over.length);
     } else {
       var p = projectById[state.view];
       if (!p) { el.innerHTML = ''; return; }
@@ -1031,7 +1035,7 @@
         stat(s.atrisk + ' / ' + s.total, 'At risk') +
         (filtering ? stat(pt.filter(taskMatches).length + ' / ' + pt.length, 'Matching filter') : '') +
         legendHTML() +
-        moneyHTML(projectMoney(p.id), over.length);
+        moneyHTML(viewMoney(), over.length);
     }
     var rollUpAll = document.getElementById('board-roll-up-all');
     if (rollUpAll) rollUpAll.onclick = function () { openRollUpPopup(over, rollUpAll.getBoundingClientRect()); };
