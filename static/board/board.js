@@ -18,7 +18,7 @@
    *    summary rows roll up their children's dates/budget/status,
    *  - a right-hand timeline with dependency arrows (solid) and cross-task
    *    "transition" arrows (dashed), plus milestones/key events/decision
-   *    points ("markers"), drawn on their task's bar and listed on their own
+   *    points/demonstrations ("markers"), drawn on their task's bar and listed on their own
    *    rows under that task in the tree,
    *  - an optional critical-path highlight for the open project,
    *  - fiscal-year/quarter/month bands across the top of the timeline,
@@ -49,6 +49,7 @@
     milestone: { symbol: '◆', color: '#D4AF00', label: 'Milestone' },
     key_event: { symbol: '▲', color: '#D97706', label: 'Key event' },
     decision_point: { symbol: '✛', color: '#7C3AED', label: 'Decision point' },
+    demonstration: { symbol: '✚', color: '#0F766E', label: 'Demonstration' },
   };
 
   function fmtBudgetM(dollars) { return '$' + (parseFloat(dollars || 0) / 1e6).toFixed(1) + 'M'; } // e.g. "$1.2M"
@@ -1085,6 +1086,7 @@
       '<span class="item">' + MARKER_TYPES.milestone.symbol + ' Milestone</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.key_event.color + '">' + MARKER_TYPES.key_event.symbol + '</span> Key event</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.decision_point.color + '">' + MARKER_TYPES.decision_point.symbol + '</span> Decision point</span>' +
+      '<span class="item"><span style="color:' + MARKER_TYPES.demonstration.color + '">' + MARKER_TYPES.demonstration.symbol + '</span> Demonstration</span>' +
       crit +
       '</div>';
   }
@@ -1110,7 +1112,7 @@
     if (!items.length) {
       var empty = document.createElement('div');
       empty.className = 'board-markers-empty';
-      empty.textContent = 'No milestones, key events, or decision points yet.';
+      empty.textContent = 'No milestones, key events, decision points, or demonstrations yet.';
       list.appendChild(empty);
       return;
     }
@@ -1142,7 +1144,7 @@
     }
 
     if (state.markerSort === 'type') {
-      ['milestone', 'key_event', 'decision_point'].forEach(function (type) {
+      Object.keys(MARKER_TYPES).forEach(function (type) {
         var group = items.filter(function (m) { return m.marker_type === type; }).sort(markerDateCompare);
         if (!group.length) return;
         var groupHead = document.createElement('div'); groupHead.className = 'board-markers-group-head';
@@ -3202,7 +3204,7 @@
       delBtn.onclick = function () {
         var taskCount = tasks.filter(function (t) { return t.project === p.id; }).length;
         var contents = taskCount ? taskCount + ' task' + (taskCount === 1 ? '' : 's') + ' and everything on them' : '';
-        if ((markersByProject[p.id] || []).length) contents += (contents ? ', and the project\'s own ' : '') + 'milestones, key events and decision points';
+        if ((markersByProject[p.id] || []).length) contents += (contents ? ', and the project\'s own ' : '') + 'milestones, key events, decision points and demonstrations';
         openDeletePopup(p.name, contents, delBtn.getBoundingClientRect(), deleteProject);
       };
       var deleteProject = function () {

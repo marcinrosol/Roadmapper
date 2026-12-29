@@ -4,7 +4,7 @@ A multi-project Gantt/roadmap planning board. Projects contain a hierarchy of
 tasks (phases → sub-phases → leaf tasks) with budgets and status
 that roll up automatically to their parents. Tasks can depend on one another,
 transition into tasks in *other* projects, and carry milestone / key-event /
-decision-point markers. The board renders a portfolio view across all
+decision-point / demonstration markers. The board renders a portfolio view across all
 projects and a drill-in view per project, with fiscal-year/quarter timeline
 bands, a critical-path highlighter, filtering, and CSV/JSON export.
 
