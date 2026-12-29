@@ -2107,7 +2107,7 @@
   function fieldSelect(label, id, val, opts) {
     var f = document.createElement('div'); f.className = 'board-field';
     var html = '<label for="' + id + '">' + label + '</label><select id="' + id + '">';
-    opts.forEach(function (o) { html += '<option value="' + o[0] + '"' + (o[0] === val ? ' selected' : '') + '>' + o[1] + '</option>'; });
+    opts.forEach(function (o) { html += '<option value="' + o[0] + '"' + (o[0] === val ? ' selected' : '') + '>' + escapeHtml(o[1]) + '</option>'; });
     html += '</select>';
     f.innerHTML = html;
     return f;
@@ -2142,10 +2142,17 @@
     var body = document.getElementById('board-drawer-body');
     var otherTasks = tasks.filter(function (x) { return x.project === projectId && x.id !== t.id; });
     var transitionTargets = tasks.filter(function (x) { return x.id !== t.id && canEdit[x.project]; });
-    var excluded = isNew ? [] : descendantIds(t.id); // a task's own descendants are excluded from its parent options to prevent creating a cycle
-    var parentCandidates = tasks.filter(function (x) {
-      return x.project === projectId && x.id !== t.id && excluded.indexOf(x.id) === -1;
-    });
+    // In the board's order, with subtasks indented. Leaves out the task itself and
+    // everything under it, since putting it there would create a cycle.
+    var parentOpts = [['', '— Top-level task —']];
+    (function addParents(under, depth) {
+      if (depth > 20) return;
+      under.forEach(function (x) {
+        if (x.id === t.id) return;
+        parentOpts.push([x.id, '\u00a0'.repeat(depth * 4) + x.name]);
+        addParents(childrenOf(x.id), depth + 1);
+      });
+    })(topLevelTasks(projectId), 0);
 
     body.innerHTML = '';
     body.appendChild(fieldText('Name', 'bf-name', t.name));
@@ -2158,7 +2165,6 @@
     if (t.assignee && !seenAssignee[t.assignee]) assigneeOpts.push([t.assignee, t.assignee_name]);
     body.appendChild(fieldSelect('Assignee', 'bf-assignee', t.assignee || '', assigneeOpts));
 
-    var parentOpts = [['', '— Top-level task —']].concat(parentCandidates.map(function (x) { return [x.id, x.name]; }));
     body.appendChild(fieldSelect('Parent task', 'bf-parent', t.parent || '', parentOpts));
 
     if (hasKids) {
