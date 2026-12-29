@@ -1317,11 +1317,13 @@
 
   // A task's funding on its row: the amount and its type, each saved as soon as
   // it's changed. With no amount of its own, a task with subtasks shows what
-  // they add up to in grey, and its type covers all of them (see sharedType).
+  // they add up to in grey. While its money is all in them, its type covers them
+  // all (see sharedType).
   function moneyFields(t, hasChildren, editable) {
-    var own = ownFunding('task', t.id), followsTasks = hasChildren && !own.amount;
+    var own = ownFunding('task', t.id);
     var under = { name: t.name, noun: 'subtasks', refresh: function () { syncOpenFunding(descendantIds(t.id).concat(t.id), {}); },
       ids: function () { return descendantIds(t.id); }, money: function () { return subtaskMoney(t.id); } };
+    var followsTasks = hasChildren && coveredBelow(own.amount, under);
     var type = followsTasks ? sharedType(under) : own.type;
     var sum = fmtBudget(allMoney(taskMoney(t.id)));
     var box = document.createElement('span'); box.className = 'row-money';
@@ -1337,7 +1339,7 @@
     amount.defaultValue = own.amount ? fmtBudget(own.amount) : '';
     amount.placeholder = sum;
     amount.setAttribute('aria-label', 'Funding for “' + t.name + '”');
-    amount.title = followsTasks ? 'Sum of its subtasks. Type an amount to give this task its own.' : 'Funding, e.g. 25,000 or 25k';
+    amount.title = hasChildren && !own.amount ? 'Sum of its subtasks. Type an amount to give this task its own.' : 'Funding, e.g. 25,000 or 25k';
     amount.onfocus = function () { if (amount.value === amount.defaultValue) amount.select(); };
     amount.onkeydown = function (e) {
       if (e.key === 'Escape') amount.value = amount.defaultValue;
@@ -1593,7 +1595,8 @@
       if (r.type === 'project') {
         var s = projectDates(r.project);
         if (s) { // else it has no dates and no tasks, so no bar
-          var bar = makeBar(projectColor(r.project), xFor(s.start), Math.max(xFor(s.end) - xFor(s.start), Math.max(state.pxPerDay * 0.6, 4)), top, r.project.name, false, false, projectMoney(r.project.id));
+          var bar = makeBar(projectColor(r.project), xFor(s.start), Math.max(xFor(s.end) - xFor(s.start), Math.max(state.pxPerDay * 0.6, 4)), top, r.project.name, false, false, projectMoney(r.project.id),
+            fundingKinds(ownFunding('project', r.project.id).type, tasks.filter(function (x) { return x.project === r.project.id; }).map(function (x) { return x.id; })));
           bar.classList.add('rollup');
           bar.onclick = function () { clickProject(r.project.id); };
           inner.appendChild(bar);
@@ -1605,14 +1608,14 @@
         if (r.hasChildren) {
           var range = taskRange(t.id);
           var x0s = xFor(range.start), x1s = xFor(range.end);
-          var sumBar = makeBar(taskColor(t), x0s, Math.max(x1s - x0s, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, false, false, taskMoney(t.id));
+          var sumBar = makeBar(taskColor(t), x0s, Math.max(x1s - x0s, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, false, false, taskMoney(t.id), fundingKinds(null, descendantIds(t.id)));
           sumBar.classList.add('rollup');
           if (isCritTask) sumBar.classList.add('critical');
           sumBar.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(sumBar);
         } else {
           var x0 = xFor(taskStartDate(t)), x1 = xFor(taskEndDate(t));
-          var bar2 = makeBar(taskColor(t), x0, Math.max(x1 - x0, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, true, t.status, taskMoney(t.id));
+          var bar2 = makeBar(taskColor(t), x0, Math.max(x1 - x0, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, true, t.status, taskMoney(t.id), [ownFunding('task', t.id).type]);
           if (isCritTask) bar2.classList.add('critical');
           bar2.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(bar2);
@@ -1647,25 +1650,23 @@
   // leaf tasks and a text tag. If it has any money (see taskMoney), the bar shows
   // how that's funded: solid = obligated, see-through = allocated, diagonal
   // stripes = unfunded. Otherwise it's plain.
-  function makeBar(color, left, width, top, label, showStatus, status, money) {
+  // With no money yet, the whole bar shows `kinds`, the funding types it's set to.
+  function makeBar(color, left, width, top, label, showStatus, status, money, kinds) {
     var bar = document.createElement('div');
     bar.className = 'board-bar' + (status === 'complete' ? ' complete' : '');
     bar.style.left = left + 'px'; bar.style.width = width + 'px'; bar.style.top = (top + 9) + 'px';
     var barTotal = allMoney(money);
-    if (barTotal > 0) {
-      bar.classList.add('funded');
-      bar.style.setProperty('--bar-color', color);
-      bar.title = label + '\n' + moneyText(money);
-      Object.keys(FUNDING_LABEL).forEach(function (kind) {
-        if (!money[kind]) return;
-        var seg = document.createElement('div');
-        seg.className = 'funding ' + kind;
-        seg.style.width = (money[kind] / barTotal * 100) + '%';
-        bar.appendChild(seg);
-      });
-    } else {
-      bar.style.background = color;
-    }
+    bar.classList.add('funded');
+    bar.style.setProperty('--bar-color', color);
+    bar.title = label + '\n' + (barTotal > 0 ? moneyText(money) : 'No funding amount yet · ' + kinds.map(function (k) { return FUNDING_LABEL[k]; }).join(', '));
+    Object.keys(FUNDING_LABEL).forEach(function (kind) {
+      var share = barTotal > 0 ? money[kind] / barTotal : (kinds.indexOf(kind) > -1 ? 1 / kinds.length : 0);
+      if (!share) return;
+      var seg = document.createElement('div');
+      seg.className = 'funding ' + kind;
+      seg.style.width = (share * 100) + '%';
+      bar.appendChild(seg);
+    });
     if (showStatus && status) {
       var strip = document.createElement('div');
       strip.className = 'status-strip';
@@ -2012,7 +2013,8 @@
     return f;
   }
   // Makes the type buttons of a fieldFunding `f` act on what's under a task or
-  // project while its own amount is blank, since all its money is down there:
+  // project while its own amount is blank or covered (see coveredBelow), since
+  // all its money is down there:
   // they show the type it all has (none if it's mixed), and picking another
   // offers to switch everything. `under` is null if there's nothing under it, or
   // { name, noun, ids() = every task under it, money() = what they add up to,
@@ -2022,7 +2024,7 @@
     var amountInput = f.querySelector('#bf-budget');
     function checked() { return f.querySelector('input[name="bf-funding"]:checked'); }
     function type() { return checked() ? checked().value : savedType; }
-    function followsTasks() { return under && parseMoney(amountInput.value) === 0; }
+    function followsTasks() { return !!under && coveredBelow(parseMoney(amountInput.value), under); }
     function sync() {
       var show = type();
       if (followsTasks()) show = sharedType(under);
@@ -2034,13 +2036,22 @@
       openSwitchTypePopup(under, e.target.value, e.target.parentElement.getBoundingClientRect(), sync);
     });
     sync();
+    type.follows = followsTasks;
     return type;
   }
+  // The funding types these tasks are set to, or just `ownType` if there are none.
+  function fundingKinds(ownType, ids) {
+    if (!ids.length) return [ownType];
+    return Object.keys(FUNDING_LABEL).filter(function (k) { return ids.some(function (id) { return ownFunding('task', id).type === k; }); });
+  }
+  // Whether all the money of something is in what's under it, so that its own
+  // type makes no difference: its own amount is blank, or no more than that.
+  function coveredBelow(amount, under) { return amount !== null && amount <= cents(allMoney(under.money())); }
   // The funding type everything under something has, or null if it's mixed.
   function sharedType(under) {
     var money = under.money(), kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return money[k] > 0; });
     if (!kinds.length) { // no money yet, so go by the types alone
-      kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return under.ids().some(function (id) { return taskById[id].funding_type === k; }); });
+      kinds = fundingKinds(null, under.ids());
     }
     return kinds.length === 1 ? kinds[0] : null;
   }
@@ -2492,8 +2503,8 @@
           budget: budget,
           color: color.value(),
         };
-        // With no amount of its own, the buttons show its subtasks' type instead.
-        if (budget || !hasKids) values.funding_type = fundingType();
+        // Otherwise the buttons show its subtasks' type, not its own.
+        if (!fundingType.follows()) values.funding_type = fundingType();
         if (!hasKids) {
           var startEl = document.getElementById('bf-start'), endEl = document.getElementById('bf-end');
           if (!startEl.value || !endEl.value) return { name: name, error: 'Enter both a start and an end date.', field: startEl.value ? endEl : startEl };
@@ -2950,8 +2961,8 @@
     return { start: clampDate(TODAY, range.start, addDays(range.end, -duration)), duration: duration };
   }
 
-  // Popup for a row's "+": a name and what kind of thing it is. `parent` is the
-  // task to add it under, or null to add it straight under the project.
+  // Popup for a row's "+": a name, what kind of thing it is, and its dates.
+  // `parent` is the task to add it under, or null to add it straight under the project.
   function openAddPopup(parent, project, at) {
     var dates = parent ? defaultDatesUnder(parent) : defaultDatesInProject(project);
     var parentId = parent ? parent.id : null;
@@ -3169,8 +3180,8 @@
           end_date: endInput.value || null,
           own_budget: amount,
         };
-        // With no amount of its own, the buttons show its tasks' type instead.
-        if (amount || !hasTasks) values.funding_type = fundingType();
+        // Otherwise the buttons show its tasks' type, not its own.
+        if (!fundingType.follows()) values.funding_type = fundingType();
         return { name: name || p.name, values: values };
       },
       send: function (values) {
