@@ -418,6 +418,10 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 }
 .board-popup .types button:hover { background: var(--paper-alt); }
 .board-popup .types button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.board-popup .dates { display: flex; gap: 6px; }
+.board-popup .dates label { flex: 1; min-width: 0; font-size: 11px; color: var(--ink-soft); }
+.board-popup .dates label[hidden] { display: none; }
+.board-popup .dates input { margin-top: 3px; }
 .board-popup .hint { font-size: 11px; color: var(--ink-soft); }
 .board-popup .roll-up-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
 .board-popup .roll-up-list > div { display: flex; justify-content: space-between; gap: 10px; }

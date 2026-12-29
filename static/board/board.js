@@ -1808,7 +1808,7 @@
     if (formUnsaved() && !saveForm(openForm, false, true)) { e.preventDefault(); e.stopPropagation(); }
   }, true);
   window.addEventListener('beforeunload', function (e) {
-    if (popup && popup.leave) popup.leave();
+    if (popup && popup.leave && !popup.leave()) e.preventDefault();
     if (failedSaves.length || newProjectDraft) e.preventDefault(); // the browser asks first
     if (!formUnsaved()) return;
     // Relationships are saved after the task itself, which closing could cut
@@ -1891,7 +1891,10 @@
   // An open form or popup has already saved itself by now, because this button
   // is outside it. That leaves what failed, and a half-entered new project.
   document.getElementById('board-save-all').onclick = function () {
-    if (popup && popup.leave) { popup.leave(); closePopup(); } // reached by keyboard
+    if (popup && popup.leave) { // reached by keyboard
+      if (!popup.leave()) return;
+      closePopup();
+    }
     retryFailed();
     addDraftProject();
   };
@@ -2674,12 +2677,19 @@
   }
   function onPopupOutsideClick(e) {
     if (!popup || popup.contains(e.target)) return;
-    if (popup.leave) popup.leave();
+    if (popup.leave && !popup.leave()) {
+      // Nor should the click do anything, as that could replace the popup.
+      e.preventDefault(); e.stopPropagation();
+      var drop = function (c) { c.preventDefault(); c.stopPropagation(); };
+      window.addEventListener('click', drop, true);
+      window.addEventListener('mouseup', function () { setTimeout(function () { window.removeEventListener('click', drop, true); }, 50); }, { capture: true, once: true });
+      return;
+    }
     closePopup();
   }
 
   // opts: key (of the item being edited, for keepFailed), title, name, types ([value, label, symbol, color] list), type,
-  // date (null = no date field), hint(type) (null = none), submitLabel,
+  // date, dates ({ start, end }, shown instead of date for a task), submitLabel,
   // nameRequired, onSubmit(values) -> Promise, unsaved(values) = whether
   // there's something to save when it's clicked away, extras [{label, danger,
   // onClick(values) -> Promise or nothing}].
@@ -2698,7 +2708,6 @@
     nameInput.setAttribute('aria-label', 'Name');
     form.appendChild(nameInput);
 
-    var hint = document.createElement('div'); hint.className = 'hint';
     var type = opts.type;
     var typeWrap = document.createElement('div'); typeWrap.className = 'types';
     opts.types.forEach(function (def) {
@@ -2710,25 +2719,40 @@
       b.onclick = function () {
         type = def[0];
         Array.prototype.forEach.call(typeWrap.children, function (el) { el.setAttribute('aria-pressed', String(el === b)); });
-        if (opts.hint) hint.textContent = opts.hint(type);
+        showDates();
         nameInput.focus();
       };
       typeWrap.appendChild(b);
     });
     form.appendChild(typeWrap);
 
-    var dateInput = null;
-    if (opts.date) {
-      dateInput = document.createElement('input');
-      dateInput.type = 'date'; dateInput.required = true; dateInput.value = opts.date;
-      dateInput.setAttribute('aria-label', 'Date');
-      form.appendChild(dateInput);
+    var dateRow = document.createElement('div'); dateRow.className = 'dates';
+    function dateField(label, value) {
+      var wrap = document.createElement('label'); wrap.textContent = label;
+      var input = document.createElement('input'); input.type = 'date'; input.required = true; input.value = value;
+      wrap.appendChild(input);
+      dateRow.appendChild(wrap);
+      return input;
     }
-    if (opts.hint) { hint.textContent = opts.hint(type); form.appendChild(hint); }
+    var startInput = opts.dates && dateField('Start', opts.dates.start), endInput = opts.dates && dateField('End', opts.dates.end);
+    var dateInput = dateField('Date', opts.date);
+    // Hidden fields are also disabled, so the form doesn't check them.
+    function showDates() {
+      var span = !!opts.dates && type === 'task';
+      [[startInput, span], [endInput, span], [dateInput, !span]].forEach(function (f) {
+        if (f[0]) { f[0].parentElement.hidden = !f[1]; f[0].disabled = !f[1]; }
+      });
+    }
+    function checkOrder() {
+      endInput.setCustomValidity(endInput.value && endInput.value < startInput.value ? 'The end date can\'t be before the start date.' : '');
+    }
+    if (opts.dates) { startInput.addEventListener('input', checkOrder); endInput.addEventListener('input', checkOrder); }
+    showDates();
+    form.appendChild(dateRow);
 
     var errorBox = document.createElement('div'); errorBox.className = 'board-error-text';
     var foot = document.createElement('div'); foot.className = 'foot';
-    function values() { return { name: nameInput.value.trim(), type: type, date: dateInput ? dateInput.value : null }; }
+    function values() { return { name: nameInput.value.trim(), type: type, date: dateInput.value, start: startInput && startInput.value, end: endInput && endInput.value }; }
     // Runs an action with the buttons locked, so it can't be sent twice.
     function run(action) {
       if (form.dataset.busy) return;
@@ -2757,17 +2781,22 @@
     };
     form.onkeydown = function (e) { if (e.key === 'Escape' && !e.isComposing) closePopup(); };
     // Saves without the button. The popup is on its way out, so toasts report it.
+    // Returns false, for the popup to stay open, if a date is wrong.
     form.unsaved = function () { return !form.dataset.busy && opts.unsaved(values()); };
     form.leave = function () {
       var v = values();
-      if (form.dataset.busy || !opts.unsaved(v)) return;
-      if (!form.checkValidity()) { showToast('Not saved: “' + v.name + '” needs a full date.'); return; }
+      if (form.dataset.busy || !opts.unsaved(v)) return true;
+      if (!form.checkValidity()) {
+        showToast('Not saved yet. ' + (endInput && endInput.validity.customError ? endInput.validationMessage : 'Enter a full date.') + ' Or press Escape to drop it.');
+        return false;
+      }
       form.dataset.busy = '1';
       opts.onSubmit(v).then(function () { showToast('Saved “' + v.name + '”', true); }, function (err) {
         delete form.dataset.busy;
         keepFailed(opts.key || null, v.name, v, opts.onSubmit);
         showToast('Couldn\'t save “' + v.name + '”: ' + err.message);
       });
+      return true;
     };
 
     placePopup(form, at);
@@ -2933,16 +2962,13 @@
       nameRequired: true,
       submitLabel: 'Add',
       unsaved: function (v) { return !!v.name; },
-      hint: function (type) {
-        return (type === 'task'
-          ? fmtShort(dates.start) + ' → ' + fmtShort(addDays(dates.start, dates.duration))
-          : fmtShort(dates.markerDate)) + '. Click it afterwards to change dates.';
-      },
+      dates: { start: fmtDate(dates.start), end: fmtDate(addDays(dates.start, dates.duration)) },
+      date: fmtDate(dates.markerDate),
       onSubmit: function (v) {
         var create = v.type === 'task'
-          ? Api.createTask({ project: project.id, parent: parentId, name: v.name, start_date: fmtDate(dates.start), duration: dates.duration })
+          ? Api.createTask({ project: project.id, parent: parentId, name: v.name, start_date: v.start, duration: dayDiff(parseDate(v.start), parseDate(v.end)) })
               .then(function (task) { tasks.push(task); focusedTaskId = task.id; return '[data-task-id="' + task.id + '"]'; })
-          : Api.createMarker({ project: project.id, task: parentId, marker_type: v.type, on_date: fmtDate(dates.markerDate), description: v.name })
+          : Api.createMarker({ project: project.id, task: parentId, marker_type: v.type, on_date: v.date, description: v.name })
               .then(function (m) { markers.push(m); focusedMarkerId = m.id; return '[data-marker-id="' + m.id + '"]'; });
         return create.then(whenReleased).then(function (selector) {
           // A task's markers show without expanding it; a project's rows don't.
@@ -2958,6 +2984,8 @@
         closePopup();
         openTaskDrawer(null, project.id, parentId);
         document.getElementById('bf-name').value = v.name;
+        document.getElementById('bf-start').value = v.start;
+        document.getElementById('bf-end').value = v.end;
       } }],
     });
   }
