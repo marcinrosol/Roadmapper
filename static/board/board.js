@@ -1191,6 +1191,7 @@
   function renderLabels(rows) {
     var inner = document.getElementById('board-label-inner');
     inner.style.height = contentHeight(rows) + 'px';
+    var restoreMoneyField = rememberMoneyField(inner);
     inner.innerHTML = '';
     var markerNumbers = computeMarkerNumbers();
     rows.forEach(function (r, i) {
@@ -1255,10 +1256,11 @@
         }
         var sw2 = document.createElement('span'); sw2.className = 'swatch'; sw2.style.background = projectColor(r.project);
         row.appendChild(sw2);
-        var nm2 = document.createElement('span'); nm2.className = 'name task'; nm2.textContent = r.task.name;
+        var nm2 = document.createElement('span'); nm2.className = 'name task'; nm2.textContent = nm2.title = r.task.name;
         row.appendChild(nm2);
         var over = moneyOver(r.task.id);
         if (over > 0) row.appendChild(overBadge('⚠', 'Subtasks add up to ' + fmtBudget(over) + ' more than this task\'s funding of ' + fmtBudget(ownFunding('task', r.task.id).amount) + '. Click to roll up.', function (at) { openRollUpPopup([taskWarning(r.task)], at); }));
+        row.appendChild(moneyFields(r.task, r.hasChildren, canEdit[r.project.id]));
         if (canEdit[r.project.id]) {
           row.appendChild(addButton(r.task.name, function (at) { openAddPopup(r.task, r.project, at); }));
         }
@@ -1273,6 +1275,104 @@
       fillAddProjectRow(addRow, false);
       inner.appendChild(addRow);
     }
+    restoreMoneyField();
+  }
+
+  // Redrawing the list replaces its fields, and a save can redraw it while
+  // someone is already typing in the next one. Returns a function that puts the
+  // focus, text and caret back once the new fields are there.
+  var redrawingLabels = false; // the old field's blur isn't the user leaving it
+  function rememberMoneyField(inner) {
+    var el = document.activeElement;
+    if (!el || !el.dataset.moneyField || !inner.contains(el)) return function () {};
+    var key = el.dataset.moneyField, isText = el.tagName === 'INPUT';
+    var text = el.value, from = isText && el.selectionStart, to = isText && el.selectionEnd;
+    var edited = isText && text !== el.defaultValue;
+    redrawingLabels = true;
+    return function () {
+      redrawingLabels = false;
+      var again = inner.querySelector('[data-money-field="' + key + '"]');
+      if (!again) return;
+      if (edited) again.value = text;
+      again.focus({ preventScroll: true });
+      if (edited) again.setSelectionRange(from, to);
+    };
+  }
+
+  // A task's funding on its row: the amount and its type, each saved as soon as
+  // it's changed. With no amount of its own, a task with subtasks shows what
+  // they add up to in grey, and its type covers all of them (see sharedType).
+  function moneyFields(t, hasChildren, editable) {
+    var own = ownFunding('task', t.id), followsTasks = hasChildren && !own.amount;
+    var under = { name: t.name, noun: 'subtasks', refresh: function () { syncOpenFunding(descendantIds(t.id).concat(t.id), {}); },
+      ids: function () { return descendantIds(t.id); }, money: function () { return subtaskMoney(t.id); } };
+    var type = followsTasks ? sharedType(under) : own.type;
+    var sum = fmtBudget(allMoney(taskMoney(t.id)));
+    var box = document.createElement('span'); box.className = 'row-money';
+    if (!editable) {
+      box.classList.add('read-only');
+      box.textContent = sum + ' ' + (type ? FUNDING_LABEL[type] : 'Mixed');
+      return box;
+    }
+    box.onclick = function (e) { e.stopPropagation(); }; // don't open the form
+
+    var amount = document.createElement('input');
+    amount.type = 'text'; amount.dataset.moneyField = 'amount' + t.id;
+    amount.defaultValue = own.amount ? fmtBudget(own.amount) : '';
+    amount.placeholder = sum;
+    amount.setAttribute('aria-label', 'Funding for “' + t.name + '”');
+    amount.title = followsTasks ? 'Sum of its subtasks. Type an amount to give this task its own.' : 'Funding, e.g. 25,000 or 25k';
+    amount.onfocus = function () { if (amount.value === amount.defaultValue) amount.select(); };
+    amount.onkeydown = function (e) {
+      if (e.key === 'Escape') amount.value = amount.defaultValue;
+      if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); amount.blur(); }
+    };
+    amount.onblur = function () {
+      if (redrawingLabels || amount.value === amount.defaultValue) return;
+      var value = parseMoney(amount.value);
+      if (value === null) {
+        showToast('“' + amount.value + '” isn\'t an amount. Try 25000, $25,000 or 25k.');
+        amount.value = amount.defaultValue;
+      } else saveRowFunding(t, { budget: value });
+    };
+    box.appendChild(amount);
+
+    var select = document.createElement('select');
+    select.dataset.moneyField = 'type' + t.id;
+    select.setAttribute('aria-label', 'Funding type for “' + t.name + '”');
+    select.innerHTML = (type ? '' : '<option value="" disabled selected>Mixed</option>') + Object.keys(FUNDING_LABEL).map(function (k) {
+      return '<option value="' + k + '"' + (k === type ? ' selected' : '') + '>' + FUNDING_LABEL[k] + '</option>';
+    }).join('');
+    select.onchange = function () {
+      if (followsTasks) openSwitchTypePopup(under, select.value, select.getBoundingClientRect(), function () { renderLabels(lastRows); });
+      else saveRowFunding(t, { funding_type: select.value });
+    };
+    box.appendChild(select);
+    return box;
+  }
+  // One save at a time: the server writes the whole task, so two at once (the
+  // amount, then quickly the type) could undo each other.
+  var rowSaves = Promise.resolve();
+  function saveRowFunding(t, change) {
+    rowSaves = rowSaves.then(function () { return Api.updateTask(t.id, change); }).then(function (saved) {
+      // Only what was changed: another save of this task may be waiting.
+      Object.keys(change).forEach(function (k) { t[k] = saved[k]; });
+      syncOpenFunding([t.id], change);
+      render();
+    }, function (err) {
+      showToast('Couldn\'t save the funding of “' + t.name + '”: ' + err.message);
+      renderLabels(lastRows);
+    });
+  }
+  // If the form of one of these tasks is open, brings its funding fields up to
+  // date with a change made in the list, so saving the form doesn't undo it.
+  function syncOpenFunding(ids, change) {
+    var id = ids.filter(function (x) { return drawer.classList.contains('open') && drawer.dataset.editing === formKey('task', x); })[0];
+    if (!id) return;
+    var input = document.getElementById('bf-budget');
+    if ('budget' in change) input.value = change.budget || '';
+    if (!('budget' in change)) drawer.querySelector('input[name="bf-funding"][value="' + taskById[id].funding_type + '"]').checked = true;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   // The "+" at the end of a row, for adding something under it.
@@ -1652,13 +1752,7 @@
     function followsTasks() { return under && parseMoney(amountInput.value) === 0; }
     function sync() {
       var show = type();
-      if (followsTasks()) {
-        var money = under.money(), kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return money[k] > 0; });
-        if (!kinds.length) { // no money yet, so go by the types alone
-          kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return under.ids().some(function (id) { return taskById[id].funding_type === k; }); });
-        }
-        show = kinds.length === 1 ? kinds[0] : null;
-      }
+      if (followsTasks()) show = sharedType(under);
       Array.prototype.forEach.call(f.querySelectorAll('input[name="bf-funding"]'), function (el) { el.checked = el.value === show; });
     }
     f.addEventListener('input', function (e) {
@@ -1668,6 +1762,14 @@
     });
     sync();
     return type;
+  }
+  // The funding type everything under something has, or null if it's mixed.
+  function sharedType(under) {
+    var money = under.money(), kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return money[k] > 0; });
+    if (!kinds.length) { // no money yet, so go by the types alone
+      kinds = Object.keys(FUNDING_LABEL).filter(function (k) { return under.ids().some(function (id) { return taskById[id].funding_type === k; }); });
+    }
+    return kinds.length === 1 ? kinds[0] : null;
   }
   // Confirms and then gives every task under something the same funding type.
   function openSwitchTypePopup(under, type, at, onClosed) {
