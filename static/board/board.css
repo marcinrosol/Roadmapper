@@ -21,6 +21,7 @@
   --critical: #A6231F;
   --shadow: 0 10px 30px rgba(28,37,48,0.12);
   --radius: 3px;
+  --list-w: 460px; /* project/task list */
 
   display: flex;
   flex-direction: column;
@@ -95,7 +96,7 @@
    border-box on both), or the date headings shift sideways relative to the
    timeline below them. */
 .board-corner {
-  width: 280px; box-sizing: border-box; flex-shrink: 0; border-right: 1px solid var(--line-strong); height: 58px;
+  width: var(--list-w); box-sizing: border-box; flex-shrink: 0; border-right: 1px solid var(--line-strong); height: 58px;
   display: flex; align-items: flex-end; justify-content: space-between; padding: 6px 12px 8px;
   font-size: 10.5px; color: var(--ink-faint); text-transform: uppercase; letter-spacing: 0.5px;
 }
@@ -119,7 +120,7 @@
 /* % obligated by quarter, under the timeline and scrolled sideways with it (see
    syncHeaderScroll). Laid out like .board-header, including the blank padding. */
 .board-track { display: flex; flex-shrink: 0; height: 34px; border-top: 1px solid var(--line-strong); background: var(--paper); }
-.board-track-label { width: 280px; box-sizing: border-box; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 12px;
+.board-track-label { width: var(--list-w); box-sizing: border-box; flex-shrink: 0; display: flex; align-items: center; gap: 6px; padding: 0 12px;
   border-right: 1px solid var(--line-strong); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; color: var(--ink); }
 .board-track-label small { font-size: 10.5px; font-weight: 400; color: var(--ink-soft); }
 .board-track-scroll { flex: 1; overflow: hidden; }
@@ -129,7 +130,7 @@
 .board-track-q .text { position: sticky; left: 8px; /* stays in view while its quarter is */ display: inline-block; margin-left: 8px; line-height: 33px; font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
 .board-track-q .text b { font-family: 'IBM Plex Mono', monospace; font-size: 14px; color: var(--ink); }
 .board-label-scroll {
-  width: 280px; box-sizing: border-box; flex-shrink: 0; overflow-y: auto; overflow-x: hidden;
+  width: var(--list-w); box-sizing: border-box; flex-shrink: 0; overflow-y: auto; overflow-x: hidden;
   border-right: 1px solid var(--line-strong); background: var(--panel);
   scrollbar-width: none; /* Firefox: hide this pane's own scrollbar */
 }
@@ -167,6 +168,21 @@
 .board-row-label .edit-project:hover { background: var(--line-strong); color: var(--ink); }
 .board-row-label .over-badge { flex-shrink: 0; padding: 4px; border: none; border-radius: 3px; background: none; font-size: 13px; line-height: 1; color: var(--risk); cursor: pointer; }
 .board-row-label .over-badge:hover { background: var(--line-strong); }
+.board-row-label .row-money { display: flex; gap: 4px; flex-shrink: 0; cursor: default; }
+.board-row-label .row-money input, .board-row-label .row-money select {
+  height: 24px; box-sizing: border-box; padding: 2px 5px; border: 1px solid var(--line); border-radius: 3px; background: var(--panel);
+  font-size: 11px; color: var(--ink);
+}
+.board-row-label .row-money input { width: 84px; text-align: right; font-family: 'IBM Plex Mono', monospace; }
+.board-row-label .row-money input::placeholder { color: var(--ink-soft); opacity: 1; }
+.board-row-label .row-money select { width: 86px; padding: 2px; }
+.board-row-label .row-money input:hover, .board-row-label .row-money select:hover { border-color: var(--ink-faint); }
+.board-row-label .row-money.read-only { font-size: 11px; color: var(--ink-soft); }
+/* Not enough room for these, the form and the timeline: the form has them too. */
+@media (max-width: 1300px) {
+  .board-wrapper:has(.board-drawer.open) { --list-w: 280px; }
+  .board-wrapper:has(.board-drawer.open) .row-money { display: none; }
+}
 .board-row-label .marker-symbol { width: 14px; flex-shrink: 0; text-align: center; font-size: 13px; line-height: 1; }
 
 .board-add-project-row { position: absolute; left: 0; right: 0; display: flex; align-items: center; padding: 0 10px; box-sizing: border-box; }
@@ -302,7 +318,7 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 
 /* ---------- Drawer (docked sidebar) ---------- */
 .board-drawer {
-  position: absolute; top: 0; bottom: 0; left: 280px; width: 360px; box-sizing: border-box; /* left = width of the project/task list */
+  position: absolute; top: 0; bottom: 0; left: var(--list-w); width: 360px; box-sizing: border-box; /* left = width of the project/task list */
   display: none; flex-direction: column; overflow: hidden;
   background: var(--panel); border-right: 1px solid var(--line-strong);
 }
