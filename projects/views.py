@@ -161,18 +161,23 @@ def _html_export(projects, title, slug, project_id=None):
 @login_required
 @require_POST
 def board_reorder(request):
-    """Save the order of the projects on the board, given as a list of ids."""
+    """Save the order of the projects on the board, given as a list of ids, and
+    the new sections, by id, of any that were moved to another one."""
     try:
-        ids = json.loads(request.body)["projects"]
-        ids = [int(pk) for pk in ids]
-    except (KeyError, TypeError, ValueError):
+        data = json.loads(request.body)
+        ids = [int(pk) for pk in data["projects"]]
+        sections = {int(pk): v for pk, v in data.get("sections", {}).items()}
+    except (AttributeError, KeyError, TypeError, ValueError):
         return JsonResponse({"detail": "Expected a list of project ids."}, status=400)
+    if any(v not in ["", *Project.Section.values] for v in sections.values()):
+        return JsonResponse({"detail": "Unknown section."}, status=400)
     # Skips any that were deleted, or that the user can't see.
     projects = _visible_projects(request.user).in_bulk(ids)
     ordered = [projects[pk] for pk in dict.fromkeys(ids) if pk in projects]
     for position, project in enumerate(ordered, start=1):
         project.sort_order = position
-    Project.objects.bulk_update(ordered, ["sort_order"])
+        project.section = sections.get(project.pk, project.section)
+    Project.objects.bulk_update(ordered, ["sort_order", "section"])
     return JsonResponse({"projects": [p.pk for p in ordered]})
 
 

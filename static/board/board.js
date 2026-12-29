@@ -52,6 +52,16 @@
     demonstration: { symbol: '✚', color: '#0F766E', label: 'Demonstration' },
   };
 
+  // The parts of the roadmap that projects are grouped into, from top to bottom
+  // (the same as Project.Section on the server). Projects without one come last.
+  var SECTIONS = [
+    { key: 'transitions', label: 'Transitions', color: '#0F766E', tint: '#EDF6F4' },
+    { key: 'program', label: 'Program', color: '#1F5F8B', tint: '#EEF4F8' },
+    { key: 'leveraged_technology', label: 'Leveraged Technology', color: '#5B4B8A', tint: '#F3F1F8' },
+    { key: '', label: 'Unassigned', color: '#647080', tint: '' },
+  ];
+  function sectionOf(p) { return SECTIONS.filter(function (s) { return s.key === p.section; })[0] || SECTIONS[SECTIONS.length - 1]; }
+
   function fmtBudgetM(dollars) { return '$' + (parseFloat(dollars || 0) / 1e6).toFixed(1) + 'M'; } // e.g. "$1.2M"
   function fmtBudget(dollars) { return '$' + Math.round(parseFloat(dollars || 0)).toLocaleString('en-US'); } // e.g. "$1,234"
   function parseDate(s) { var p = s.split('-'); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); } // "YYYY-MM-DD" -> UTC midnight Date, so day math never shifts across local timezones/DST
@@ -178,7 +188,7 @@
     deleteLink: function (id) { return apiRequest("DELETE", window.BOARD_API_LINKS_URL + id + "/"); },
     createProject: function (data) { return apiRequest("POST", window.BOARD_API_PROJECTS_URL, data); },
     updateProject: function (id, data) { return apiRequest("PATCH", window.BOARD_API_PROJECTS_URL + id + "/", data); },
-    reorderProjects: function (ids) { return apiRequest("POST", window.BOARD_REORDER_URL, { projects: ids }); },
+    reorderProjects: function (ids, sections) { return apiRequest("POST", window.BOARD_REORDER_URL, { projects: ids, sections: sections }); },
     deleteProject: function (id) { return apiRequest("DELETE", window.BOARD_API_PROJECTS_URL + id + "/"); },
     createTransition: function (data) { return apiRequest("POST", window.BOARD_API_TRANSITIONS_URL, data); },
     updateTransition: function (id, data) { return apiRequest("PATCH", window.BOARD_API_TRANSITIONS_URL + id + "/", data); },
@@ -210,12 +220,15 @@
   var focusedMarkerId = null;
   var focusedTaskId = null;
   var lastRows = [];
+  var lastSections = []; // where each section is in lastRows: { section, start, end } (All Projects only)
 
   // Rebuilds every id -> object/list lookup table from the flat arrays above.
   // Must be called after any mutation to projects/tasks/links/transitions/
   // markers (create, update, delete) so the derived indexes stay in sync —
   // nothing here is incrementally maintained.
   function rebuildIndexes() {
+    // Keeps the order within each section.
+    projects.sort(function (a, b) { return SECTIONS.indexOf(sectionOf(a)) - SECTIONS.indexOf(sectionOf(b)); });
     projectById = {};
     projects.forEach(function (p) { projectById[p.id] = p; });
     taskById = {};
@@ -576,7 +589,7 @@
     statusFilter: 'all',
     showCritical: false,
     pxPerDay: 22,
-    zoomFit: viewOnly, // zoomed all the way out: keeps everything in view as sizes and dates change
+    zoomFit: viewOnly, // zoomed to where everything just fits: keeps everything in view as sizes and dates change
     markerSort: 'date',
     collapseLevel: 0,
   };
@@ -627,11 +640,19 @@
     mn = addDays(mn, -14);
     mx = addDays(mx, 21);
     var totalDays = dayDiff(mn, mx);
-    // The furthest you can zoom out is where all of it just fits in the pane.
-    var paneWidth = document.getElementById('board-timeline-scroll').clientWidth;
-    var fit = Math.min(Math.max(paneWidth - 1, 100) / totalDays, MAX_ZOOM);
-    state.pxPerDay = state.zoomFit ? fit : Math.max(state.pxPerDay, fit);
-    state.range = { start: mn, end: mx, totalDays: totalDays, totalWidth: totalDays * state.pxPerDay, fitZoom: fit };
+    // fit = where all of it just fits in the pane. You can zoom out to a quarter
+    // of that, but not so far that quarters have no room for their names.
+    var paneWidth = Math.max(document.getElementById('board-timeline-scroll').clientWidth - 1, 100);
+    var fit = Math.min(paneWidth / totalDays, MAX_ZOOM);
+    var least = Math.min(fit, Math.max(fit / 4, 0.27));
+    state.pxPerDay = state.zoomFit ? fit : Math.max(state.pxPerDay, least);
+    // Zoomed out past fitting, the pane fills up with more time on both sides.
+    var spare = Math.ceil(paneWidth / state.pxPerDay - totalDays - 0.001);
+    if (spare > 0) {
+      mn = addDays(mn, -Math.floor(spare / 2));
+      mx = addDays(mx, Math.ceil(spare / 2));
+    }
+    state.range = { start: mn, end: mx, totalWidth: Math.max(totalDays * state.pxPerDay, paneWidth), fitZoom: fit, minZoom: least };
   }
   // Pixel x-offset of date d within the timeline, relative to state.range.start.
   function xFor(d) { return dayDiff(state.range.start, d) * state.pxPerDay; }
@@ -793,8 +814,25 @@
     var rows = [];
     var filtering = activeFilter();
     var inPortfolio = state.view === 'portfolio';
-    projects.forEach(function (p) {
-      if (!inPortfolio && p.id !== state.view) return;
+    lastSections = [];
+    if (!inPortfolio) {
+      projects.forEach(function (p) { if (p.id === state.view) addProject(p); });
+      return rows;
+    }
+    SECTIONS.forEach(function (section) {
+      var start = rows.length;
+      projects.forEach(function (p) { if (sectionOf(p) === section) addProject(p); });
+      var empty = rows.length === start;
+      // An empty one is only there to drag projects into.
+      if (empty && (!section.key || filtering || viewOnly)) return;
+      while (rows.length < start + 2) rows.push({ type: 'spacer', empty: empty && rows.length === start }); // room for its name
+      for (var i = start; i < rows.length; i++) rows[i].section = section;
+      rows[rows.length - 1].sectionEnd = true;
+      lastSections.push({ section: section, start: start, end: rows.length });
+    });
+    return rows;
+
+    function addProject(p) {
       var ownMarkers = markersByProject[p.id] || [];
       if (filtering) ownMarkers = ownMarkers.filter(markerMatches);
       var hasMatch = filtering && (ownMarkers.length > 0 || topLevelTasks(p.id).some(function (t) { return taskMatches(t) || hasMatchingDescendant(t.id); }));
@@ -805,8 +843,7 @@
         rows.push({ type: 'marker', marker: m, project: p, depth: 0 });
       });
       pushTaskRows(rows, null, p, 0, filtering);
-    });
-    return rows;
+    }
   }
 
   /* ============ rendering ============ */
@@ -824,6 +861,7 @@
     renderCollapseLevelControl();
     var rows = buildRows();
     lastRows = rows;
+    document.getElementById('board-app').classList.toggle('has-sections', sectionsShown());
     var markerNumbers = computeMarkerNumbers();
     renderLabels(rows);
     renderTimeline(rows, markerNumbers);
@@ -989,12 +1027,15 @@
     if (!viewOnly) bindExportLinks();
 
     var zoomSlider = document.getElementById('board-zoom-slider');
-    zoomSlider.min = state.range.fitZoom; // all the way left = everything fits
+    // Logarithmic, so that moving it any distance zooms by the same factor.
+    zoomSlider.min = Math.log(state.range.minZoom);
+    zoomSlider.max = Math.log(MAX_ZOOM);
     zoomSlider.step = 'any';
-    zoomSlider.value = state.pxPerDay;
-    zoomSlider.oninput = function () { zoomTo(parseFloat(zoomSlider.value)); };
-    document.getElementById('board-zoom-in').onclick = function () { zoomTo(state.pxPerDay * 1.25); };
-    document.getElementById('board-zoom-out').onclick = function () { zoomTo(state.pxPerDay / 1.25); };
+    zoomSlider.value = Math.log(state.pxPerDay);
+    zoomSlider.title = state.zoomFit ? 'Everything fits' : '';
+    zoomSlider.oninput = function () { zoomTo(Math.exp(parseFloat(zoomSlider.value))); };
+    document.getElementById('board-zoom-in').onclick = function () { zoomStep(1.25); };
+    document.getElementById('board-zoom-out').onclick = function () { zoomStep(1 / 1.25); };
 
     document.getElementById('board-snapshot-btn').onclick = takeSnapshot;
   }
@@ -1029,30 +1070,36 @@
     }, 50);
   }
 
-  // Changes the horizontal zoom (pixels per day), between everything fitting
-  // in the pane (see computeRange) and MAX_ZOOM, while
-  // keeping the day currently centered in the viewport centered after the
-  // resize — computed by converting the current scroll center to a "day"
-  // under the old scale, then converting back under the new scale.
+  // Changes the horizontal zoom (pixels per day), within the limits of
+  // computeRange, keeping the day in the middle of the pane in the middle. Close
+  // to where everything just fits, it snaps to that.
   function zoomTo(px) {
-    px = Math.min(MAX_ZOOM, px);
-    state.zoomFit = px <= state.range.fitZoom + 0.001;
+    var fit = state.range.fitZoom;
+    state.zoomFit = Math.abs(px / fit - 1) < 0.04;
     var ts = document.getElementById('board-timeline-scroll');
-    var centerDay = state.range ? (ts.scrollLeft + ts.clientWidth / 2) / state.pxPerDay : 0;
-    state.pxPerDay = px;
+    var start = state.range.start;
+    var centerDay = (ts.scrollLeft + ts.clientWidth / 2) / state.pxPerDay; // counted from `start`
+    state.pxPerDay = Math.min(MAX_ZOOM, px);
     computeRange();
     render();
+    centerDay += dayDiff(state.range.start, start); // the range may start on another day now
     ts.scrollLeft = Math.max(0, centerDay * state.pxPerDay - ts.clientWidth / 2);
+  }
+  // The + and - buttons: these stop at where everything fits on their way past it.
+  function zoomStep(factor) {
+    var fit = state.range.fitZoom, px = state.pxPerDay * factor;
+    var passing = !state.zoomFit && (state.pxPerDay - fit) * (px - fit) < 0;
+    zoomTo(passing ? fit : px);
   }
 
   // The pane changes width with the window and when a form opens or closes. Redraws
-  // if that changes the zoom, i.e. when zoomed all the way out.
+  // if that changes the zoom or the dates shown, i.e. when everything fits.
   function onPaneResize() {
     if (!state.range) return; // nothing loaded yet
-    var before = state.pxPerDay, fitBefore = state.range.fitZoom;
+    var before = state.pxPerDay, widthBefore = state.range.totalWidth;
     computeRange();
-    if (state.pxPerDay !== before) render();
-    else if (state.range.fitZoom !== fitBefore) document.getElementById('board-zoom-slider').min = state.range.fitZoom;
+    if (state.pxPerDay !== before || state.range.totalWidth !== widthBefore) render();
+    else document.getElementById('board-zoom-slider').min = Math.log(state.range.minZoom);
   }
 
   // Renders the stat strip (money, at-risk counts etc.) and legend
@@ -1247,10 +1294,12 @@
     rows.forEach(function (r, i) {
       var row = document.createElement('div');
       var focused = (r.type === 'task' && r.task.id === focusedTaskId) || (r.type === 'marker' && r.marker.id === focusedMarkerId);
-      row.className = 'board-row-label ' + r.type + (focused ? ' focused' : '');
+      row.className = 'board-row-label ' + r.type + (focused ? ' focused' : '') + (r.sectionEnd ? ' section-end' : '');
       row.style.top = (i * ROW_H) + 'px'; row.style.height = ROW_H + 'px';
       if (r.type === 'task') row.dataset.taskId = r.task.id;
-      if (r.type === 'project') {
+      if (r.type === 'spacer') {
+        if (r.empty) row.textContent = 'No projects yet. Drag one here.';
+      } else if (r.type === 'project') {
         if (canReorder()) {
           row.classList.add('movable');
           row.dataset.projectId = r.project.id;
@@ -1323,6 +1372,14 @@
       }
       inner.appendChild(row);
     });
+    if (sectionsShown()) lastSections.forEach(function (s) {
+      var height = (s.end - s.start) * ROW_H, length = Math.min(height - 4, 160);
+      var strip = document.createElement('div'); strip.className = 'board-section'; strip.dataset.section = s.section.key;
+      strip.style.top = (s.start * ROW_H) + 'px'; strip.style.height = height + 'px'; strip.style.background = s.section.color;
+      var stick = document.createElement('div'); stick.className = 'stick'; stick.style.height = length + 'px';
+      var text = document.createElement('div'); text.className = 'text'; text.textContent = s.section.label; text.style.width = length + 'px';
+      stick.appendChild(text); strip.appendChild(stick); inner.appendChild(strip);
+    });
     if (state.view === 'portfolio' && !viewOnly) {
       var addRow = document.createElement('div');
       addRow.className = 'board-add-project-row';
@@ -1336,42 +1393,77 @@
   /* ---- reordering projects ---- */
   // Projects can be dragged up and down by their row, or by its grip on a touch
   // screen, where dragging the row scrolls. The arrow keys work on the grip too.
-  function canReorder() { return !viewOnly && state.view === 'portfolio' && projects.length > 1; }
-  function shownProjects() { return lastRows.filter(function (r) { return r.type === 'project'; }).map(function (r) { return r.project; }); }
+  // Dropping one in another section moves it to that section.
+  function canReorder() { return !viewOnly && state.view === 'portfolio'; }
+  // Whether to show the strip of sections. Without any, there's nothing to tell apart.
+  function sectionsShown() { return lastSections.some(function (s) { return s.section.key; }); }
+  // The projects shown in one of lastSections, as { project, start, end } with the
+  // rows they and their tasks take up.
+  function shownIn(s) {
+    var found = [];
+    for (var i = s.start; i < s.end; i++) {
+      var r = lastRows[i];
+      if (r.type === 'project') found.push({ project: r.project, start: i });
+      if (r.type !== 'spacer') found[found.length - 1].end = i + 1;
+    }
+    return found;
+  }
+  function indexIn(shown, p) { return shown.map(function (x) { return x.project; }).indexOf(p); }
   function projectGrip(p) {
     var el = document.createElement('button');
     el.type = 'button'; el.className = 'grip';
     el.title = 'Drag to move, or use the up and down arrow keys';
-    el.setAttribute('aria-label', 'Move “' + p.name + '”, ' + (projects.indexOf(p) + 1) + ' of ' + projects.length);
+    el.setAttribute('aria-label', 'Move “' + p.name + '”, ' + (projects.indexOf(p) + 1) + ' of ' + projects.length + ', in ' + sectionOf(p).label);
     el.onclick = function (e) { e.stopPropagation(); };
     el.onkeydown = function (e) {
       if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
       e.preventDefault();
-      var at = shownProjects().indexOf(p);
-      moveProject(p, e.key === 'ArrowUp' ? at - 1 : at + 2);
+      var step = e.key === 'ArrowUp' ? -1 : 1;
+      lastSections.some(function (s, i) {
+        var at = indexIn(shownIn(s), p) + step, next = lastSections[i + step];
+        if (at - step === -1) return false; // not in this one
+        if (at >= 0 && at < shownIn(s).length) moveProject(p, s, at);
+        else if (next) moveProject(p, next, step < 0 ? shownIn(next).length : 0);
+        return true;
+      });
       var again = document.querySelector('.board-row-label[data-project-id="' + p.id + '"] .grip');
       if (again) again.focus();
     };
     return el;
   }
-  // Moves a project in front of the one at `slot` in the list as shown (which a
-  // filter may have shortened), or behind the last one.
-  function moveProject(p, slot) {
-    var shown = shownProjects(), at = shown.indexOf(p);
-    if (at === -1 || slot < 0 || slot > shown.length || slot === at || slot === at + 1) return;
+  // Makes a project number `at` (from 0) of those shown in `s`, one of lastSections.
+  // A filter may be hiding others.
+  function moveProject(p, s, at) {
+    var shown = shownIn(s);
+    if (indexIn(shown, p) === at) return;
+    var others = shown.map(function (x) { return x.project; }).filter(function (x) { return x !== p; });
     projects.splice(projects.indexOf(p), 1);
-    projects.splice(slot < shown.length ? projects.indexOf(shown[slot]) : projects.indexOf(shown[slot - 1]) + 1, 0, p);
+    projects.splice(at < others.length ? projects.indexOf(others[at]) : others.length ? projects.indexOf(others[others.length - 1]) + 1 : projects.length, 0, p);
+    if (p.section !== s.section.key) {
+      p.section = s.section.key;
+      movedSections[p.id] = true;
+      syncOpenForm(formKey('project', p.id), { 'bf-section': p.section });
+    }
+    rebuildIndexes();
     render();
     saveProjectOrder();
   }
   var orderSaves = Promise.resolve(); // one at a time, so the last one wins
+  var movedSections = {}; // ids of projects whose new section isn't saved yet
+  function sendProjectOrder() {
+    var sections = {};
+    Object.keys(movedSections).forEach(function (id) { if (projectById[id]) sections[id] = projectById[id].section; });
+    return Api.reorderProjects(projects.map(function (p) { return p.id; }), sections).then(function () {
+      Object.keys(sections).forEach(function (id) { if (projectById[id] && projectById[id].section === sections[id]) delete movedSections[id]; });
+    });
+  }
   function saveProjectOrder() {
-    var change = { projects: projects.map(function (p) { return p.id; }) };
-    orderSaves = orderSaves.then(function () { return Api.reorderProjects(change.projects); }).then(function () {
+    var change = { order: true };
+    orderSaves = orderSaves.then(sendProjectOrder).then(function () {
       dropFailed('project-order', change);
     }, function (err) {
       dropFailed('project-order', change); // an older order that also failed
-      keepFailed('project-order', 'Project order', change, function (values) { return Api.reorderProjects(values.projects); });
+      keepFailed('project-order', 'Project order', change, sendProjectOrder);
       showToast('Couldn\'t save the project order: ' + err.message);
     });
   }
@@ -1385,23 +1477,26 @@
   function startProjectDrag(p, down) {
     var inner = document.getElementById('board-label-inner'), pane = document.getElementById('board-label-scroll');
     var line = document.createElement('div'); line.className = 'board-drop-line';
-    var dragging = false, y = down.clientY, slot = null, frame = null;
+    var dragging = false, y = down.clientY, to = null, at = 0, frame = null;
 
-    // Where it would go now: before the first project whose middle, including
-    // its tasks if they're showing, is below the pointer.
+    // Where it would go now: in the section under the pointer, before the first
+    // project whose middle, including its tasks if they're showing, is below it.
     function update() {
-      var at = y - inner.getBoundingClientRect().top;
-      var starts = [];
-      lastRows.forEach(function (r, i) { if (r.type === 'project') starts.push(i * ROW_H); });
-      var ends = starts.slice(1).concat(lastRows.length * ROW_H);
-      slot = starts.filter(function (start, i) { return (start + ends[i]) / 2 < at; }).length;
-      var from = shownProjects().indexOf(p);
-      line.style.top = Math.max(slot < starts.length ? starts[slot] : lastRows.length * ROW_H, 2) + 'px'; // 2 = not cut off at the top
-      line.style.display = from === -1 || slot === from || slot === from + 1 ? 'none' : '';
+      var pointer = (y - inner.getBoundingClientRect().top) / ROW_H; // in rows
+      to = lastSections.filter(function (s) { return s.start <= pointer; }).pop() || lastSections[0];
+      if (!to) return;
+      var shown = shownIn(to), others = shown.filter(function (x) { return x.project !== p; });
+      at = others.filter(function (x) { return (x.start + x.end) / 2 < pointer; }).length;
+      var row = at < others.length ? others[at].start : shown.length ? shown[shown.length - 1].end : to.start;
+      line.style.top = Math.max(row * ROW_H, 2) + 'px'; // 2 = not cut off at the top
+      line.style.display = indexIn(shown, p) === at ? 'none' : '';
+      Array.prototype.forEach.call(inner.querySelectorAll('.board-section'), function (el) {
+        el.classList.toggle('target', el.dataset.section === to.section.key && to.section !== sectionOf(p));
+      });
       // A save finishing can redraw the list, so these are put back each time.
       if (!line.isConnected) inner.appendChild(line);
-      var row = inner.querySelector('[data-project-id="' + p.id + '"]');
-      if (row) row.classList.add('dragging');
+      var own = inner.querySelector('[data-project-id="' + p.id + '"]');
+      if (own) own.classList.add('dragging');
     }
     function step() { // scrolls while held near the top or bottom of the list
       var box = pane.getBoundingClientRect();
@@ -1428,9 +1523,11 @@
       update();
       document.body.classList.remove('board-dragging');
       line.remove();
-      var row = inner.querySelector('.dragging');
-      if (row) row.classList.remove('dragging');
-      if (drop) moveProject(p, slot);
+      ['dragging', 'target'].forEach(function (name) {
+        var el = inner.querySelector('.' + name);
+        if (el) el.classList.remove(name);
+      });
+      if (drop && to && projectById[p.id]) moveProject(p, to, at);
     }
     function onUp(e) {
       if (e.pointerId !== down.pointerId) return;
@@ -1661,7 +1758,8 @@
 
     rows.forEach(function (r, i) {
       var bg = document.createElement('div');
-      bg.className = 'board-row-bg clickable' + (i % 2 ? ' alt' : '');
+      bg.className = 'board-row-bg' + (r.type === 'spacer' ? ' spacer' : ' clickable') + (i % 2 ? ' alt' : '') + (r.sectionEnd ? ' section-end' : '');
+      if (r.section && sectionsShown()) bg.style.backgroundColor = r.section.tint;
       bg.style.top = (i * ROW_H) + 'px'; bg.style.height = ROW_H + 'px';
       bg.style.width = state.range.totalWidth + 'px';
       bg.style.backgroundImage = 'linear-gradient(to right, var(--line) 1px, transparent 1px)';
@@ -1672,7 +1770,7 @@
         bg.onclick = function () { clickProject(r.project.id); };
       } else if (r.type === 'marker') {
         bg.onclick = function () { selectMarker(r.marker, bg); };
-      } else {
+      } else if (r.type === 'task') {
         bg.onclick = function () { openTaskDrawer(r.task.id, r.project.id); };
       }
       inner.appendChild(bg);
@@ -1949,6 +2047,7 @@
     var dates = projectDates(p), stats = projectStats(p.id);
     openDetails(p.name, [
       ['Owner', p.owner_name],
+      ['Section', p.section && sectionOf(p).label],
       ['Dates', dates && fmtChange(dates.start, dates.end)],
       ['At risk', stats.total ? stats.atrisk + ' of ' + stats.total + ' tasks' : ''],
       ['Funding', moneyLines(projectMoney(p.id))],
@@ -3309,6 +3408,7 @@
     var body = document.getElementById('board-drawer-body');
     body.innerHTML = '';
     body.appendChild(fieldText('Name', 'bf-pname', p.name));
+    body.appendChild(fieldSelect('Section', 'bf-section', p.section || '', SECTIONS.map(function (s) { return [s.key, s.label]; })));
     var row2 = document.createElement('div'); row2.className = 'board-row2';
     row2.appendChild(fieldDate('Start', 'bf-start', p.start_date || ''));
     row2.appendChild(fieldDate('End', 'bf-end', p.end_date || ''));
@@ -3405,6 +3505,7 @@
         if (amount === null) return { name: name, error: 'Enter the funding amount as a number, like 25000, $25,000 or 25k.', field: amountEl };
         var values = {
           name: name || p.name || 'Untitled project',
+          section: document.getElementById('bf-section').value,
           status: document.getElementById('bf-pstatus').value,
           color: color.value(),
           start_date: startInput.value || null,
