@@ -57,7 +57,7 @@ class Task(models.Model):
         max_length=20,
         choices=FundingType.choices,
         default=FundingType.ALLOCATED,
-        help_text="Whether the task's budget is obligated, allocated or unfunded.",
+        help_text="Whether the task's budget is obligated, allocated, unfunded or leveraged.",
     )
     color = models.CharField(
         max_length=7,

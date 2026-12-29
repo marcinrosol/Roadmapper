@@ -367,6 +367,22 @@ class TaskFundingTests(TestCase):
         self.add("C", 25, "unfunded", parent)
         self.assertEqual(self.project.budget, 150)
 
+    def test_total_budget_excludes_leveraged(self):
+        self.project.own_budget = 500
+        self.project.save()
+        phase = self.add("Phase", 0, "allocated")
+        self.add("A", 100, "obligated", phase)
+        self.add("B", 40, "leveraged", phase)
+        self.assertEqual(self.project.budget, 460)  # 100 + the 360 left over
+        self.project.funding_type = "leveraged"
+        self.assertEqual(self.project.budget, 100)
+
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        import_board_data(self.owner, data)
+        self.assertEqual(self.project.tasks.get(name="B").funding_type, "leveraged")
+        csv = self.client.get(f"/projects/{self.project.pk}/export.csv")
+        self.assertIn("Leveraged", csv.content.decode())
+
     def test_parent_amount_counts_only_what_subtasks_leave_over(self):
         parent = self.add("Phase", 500, "allocated")
         self.add("A", 100, "obligated", parent)

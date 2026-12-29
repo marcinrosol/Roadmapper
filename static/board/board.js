@@ -447,9 +447,10 @@
   // project (own_budget). One with (sub)tasks counts what they add up to, plus whatever is left of its own
   // amount under its own type; if they exceed it, only the subtasks count (and
   // it's flagged, see moneyOver). So nothing is ever counted twice. Obligated +
-  // allocated is the total budget; unfunded money is on top of that. The
+  // allocated is the total budget; unfunded money is on top of that, and leveraged
+  // money (someone else's) is only ever shown by itself. The
   // server's Project.budget follows the same rule.
-  var FUNDING_LABEL = { obligated: 'Obligated', allocated: 'Allocated', unfunded: 'Unfunded' };
+  var FUNDING_LABEL = { obligated: 'Obligated', allocated: 'Allocated', unfunded: 'Unfunded', leveraged: 'Leveraged' };
   // The funding being edited in the open form, before it's saved, so that every
   // total above it can follow along: { key, amount, type }, plus the project,
   // parent and dates for a new task. `key` is formKey() of the task or project, or 'new'.
@@ -476,9 +477,9 @@
     renderTimeline(lastRows, computeMarkerNumbers());
     renderObligatedTrack();
   }
-  function noMoney() { return { obligated: 0, allocated: 0, unfunded: 0 }; }
-  function addMoney(a, b) { return { obligated: a.obligated + b.obligated, allocated: a.allocated + b.allocated, unfunded: a.unfunded + b.unfunded }; }
-  function allMoney(m) { return m.obligated + m.allocated + m.unfunded; }
+  function noMoney() { return { obligated: 0, allocated: 0, unfunded: 0, leveraged: 0 }; }
+  function addMoney(a, b) { return { obligated: a.obligated + b.obligated, allocated: a.allocated + b.allocated, unfunded: a.unfunded + b.unfunded, leveraged: a.leveraged + b.leveraged }; }
+  function allMoney(m) { return m.obligated + m.allocated + m.unfunded + m.leveraged; }
   function cents(n) { return Math.round(n * 100) / 100; } // drops floating-point dust before comparing
   // What a task's subtasks add up to, plus the rest of its own amount.
   function withOwnMoney(below, amount, type) {
@@ -1087,7 +1088,8 @@
   }
   // Money trackers, laid out as the sum they are: obligated + allocated = total
   // budget (the headline), then + unfunded = total with unfunded on a second row,
-  // lined up under allocated and total budget. The swatches double as the key to
+  // lined up under allocated and total budget. Leveraged money is in neither, so it's
+  // by itself on a third row. The swatches double as the key to
   // the bar styles. Whole dollars, so the figures visibly add up.
   function moneyHTML(money, overCount) {
     function part(kind) {
@@ -1098,7 +1100,8 @@
     var total = totalBudget(money);
     return '<div class="board-money"><div class="sum">' + part('obligated') + op('+') + part('allocated') + op('=') +
       '<div class="headline">' + stat(fmtBudget(total), 'Total budget') + '</div>' +
-      '<span></span>' + op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') + '</div>' +
+      '<span></span>' + op('+') + part('unfunded') + op('=') + stat(fmtBudget(total + money.unfunded), 'Total with unfunded') +
+      '<span></span><span></span>' + part('leveraged') + '<span></span><span class="note">Not in the totals</span></div>' +
       (moneyDraft ? '<span class="unsaved">Not saved yet</span>' : '') +
       (overCount ? '<button type="button" class="roll-up-all" id="board-roll-up-all">⚠ ' + overCount + ' funding warning' + (overCount === 1 ? '' : 's') + ' · Roll up</button>' : '') + '</div>';
   }
@@ -1679,7 +1682,7 @@
   // project/summary rollup bars), with a status-color strip along the top for
   // leaf tasks and a text tag. If it has any money (see taskMoney), the bar shows
   // how that's funded: solid = obligated, see-through = allocated, diagonal
-  // stripes = unfunded. Otherwise it's plain.
+  // stripes = unfunded, white dots = leveraged.
   // With no money yet, the whole bar shows `kinds`, the funding types it's set to.
   function makeBar(color, left, width, top, label, showStatus, status, money, kinds) {
     var bar = document.createElement('div');
@@ -3395,6 +3398,37 @@
     e.target.value = '';
   };
 
+  // html2canvas can't draw the stripes of unfunded money or the dots of leveraged
+  // money (see board.css), so in its copy of the page they become pictures.
+  function drawPatterns(doc) {
+    Array.prototype.forEach.call(doc.querySelectorAll('.funding.unfunded, .funding.leveraged'), function (el) {
+      var box = el.getBoundingClientRect(), small = !!el.closest('.funding-swatch');
+      if (!box.width || !box.height) return;
+      var canvas = document.createElement('canvas'), scale = 2;
+      canvas.width = Math.ceil(box.width * scale); canvas.height = Math.ceil(box.height * scale);
+      var ctx = canvas.getContext('2d');
+      ctx.scale(scale, scale);
+      ctx.fillStyle = doc.defaultView.getComputedStyle(el).getPropertyValue('--bar-color').trim() || '#647080'; // --ink-soft
+      ctx.fillRect(0, 0, box.width, box.height);
+      ctx.fillStyle = ctx.strokeStyle = '#fff';
+      if (el.classList.contains('leveraged')) {
+        var gap = small ? 4 : 8;
+        for (var x = gap / 2; x < box.width + gap; x += gap) {
+          for (var y = gap / 2; y < box.height + gap; y += gap) {
+            ctx.beginPath(); ctx.arc(x, y, small ? 1.2 : 1.9, 0, 2 * Math.PI); ctx.fill();
+          }
+        }
+      } else {
+        var step = (small ? 4 : 8) * Math.SQRT2; // the stripes' spacing along the edge
+        ctx.lineWidth = small ? 2 : 4;
+        for (var at = -step; at < box.width + box.height + step; at += step) {
+          ctx.beginPath(); ctx.moveTo(at - box.height - 4, -4); ctx.lineTo(at + 4, box.height + 4); ctx.stroke();
+        }
+      }
+      el.style.background = 'url(' + canvas.toDataURL() + ') 0 0 / 100% 100% no-repeat';
+    });
+  }
+
   // Rasterizes the whole #board-app element to a PNG and triggers a browser
   // download, named after the current view (portfolio or project name).
   function takeSnapshot() {
@@ -3404,7 +3438,7 @@
     ensureHtml2Canvas(function () {
       var target = document.getElementById('board-app');
       setTimeout(function () { // brief delay so the "Rendering…" label paints before the (synchronous, blocking) capture starts
-        html2canvas(target, { backgroundColor: '#F6F7F5', scale: 2, useCORS: true }).then(function (canvas) {
+        html2canvas(target, { backgroundColor: '#F6F7F5', scale: 2, useCORS: true, onclone: drawPatterns }).then(function (canvas) {
           canvas.toBlob(function (blob) {
             var url = URL.createObjectURL(blob);
             var a = document.createElement('a');
