@@ -40,6 +40,11 @@
   padding: 12px 20px; border-bottom: 1px solid var(--line-strong);
   background: var(--panel); flex-shrink: 0;
 }
+.board-save-status { font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+.board-save-status.unsaved { color: var(--ink); font-weight: 600; }
+.board-save-status.failed { color: var(--risk); font-weight: 600; }
+.board-discard { background: none; border: none; font: inherit; font-size: 12.5px; color: var(--ink-soft); text-decoration: underline; cursor: pointer; padding: 2px 4px; }
+#board-save-all:disabled { opacity: 0.4; cursor: default; }
 .board-crumbs { margin-left: 145px; /* set in from the edge so it stands out */ display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft); }
 .board-crumbs button { background: none; border: none; font: inherit; color: var(--ink-soft); cursor: pointer; padding: 2px 4px; }
 .board-crumbs button:hover { color: var(--ink); text-decoration: underline; }
@@ -370,8 +375,12 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .icon-btn.remove:hover { background: #b91c1c; }
 .icon-btn.cancel { background: #9ca3af; }
 .icon-btn.cancel:hover { background: #6b7280; }
-.board-swatches { display: flex; gap: 8px; }
-.board-swatches .sw { width: 22px; height: 22px; border-radius: 3px; cursor: pointer; border: 2px solid transparent; }
+.board-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.board-swatches .sw { width: 22px; height: 22px; border-radius: 3px; cursor: pointer; border: 2px solid transparent; padding: 0; box-sizing: border-box; }
+.board-swatches .sw.follow { flex: 0 0 100%; height: 26px; text-align: left; padding: 0 7px; font: inherit; font-size: 11px; color: var(--ink); background: linear-gradient(var(--follow), var(--follow)) 5px center / 10px 10px no-repeat var(--panel); padding-left: 20px; border-color: var(--line); }
+.board-swatches .sw.custom { position: relative; overflow: hidden; background: conic-gradient(#c33, #cc3, #3c3, #3cc, #33c, #c3c, #c33); }
+.board-swatches .sw.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; cursor: pointer; }
+.board-swatches .sw:focus-visible, .board-swatches .sw.custom:focus-within { outline: 2px solid var(--ink-soft); outline-offset: 1px; }
 .board-swatches .sw.sel { border-color: var(--ink); }
 .board-drawer-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
 .board-drawer-foot .btn { flex: 1; justify-content: center; }
@@ -409,6 +418,10 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 }
 .board-popup .types button:hover { background: var(--paper-alt); }
 .board-popup .types button[aria-pressed="true"] { border-color: var(--ink); color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.board-popup .dates { display: flex; gap: 6px; }
+.board-popup .dates label { flex: 1; min-width: 0; font-size: 11px; color: var(--ink-soft); }
+.board-popup .dates label[hidden] { display: none; }
+.board-popup .dates input { margin-top: 3px; }
 .board-popup .hint { font-size: 11px; color: var(--ink-soft); }
 .board-popup .roll-up-list { max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
 .board-popup .roll-up-list > div { display: flex; justify-content: space-between; gap: 10px; }
@@ -420,7 +433,9 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 
 /* z-index: 200 to sit above the drawer (which has no explicit z-index but is
    a later, non-positioned sibling) and everything else on the page. */
-.board-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--risk);
-  color: #fff; padding: 10px 18px; border-radius: 6px; font-size: 12.5px; z-index: 200; box-shadow: var(--shadow);
+/* At the top, clear of the forms' buttons. Outside .board-app, so its colors (--risk, --ink) are written out here. */
+.board-toast { position: fixed; top: 64px; pointer-events: none; left: 50%; transform: translateX(-50%); background: #B5502C;
+  color: #fff; padding: 10px 18px; border-radius: 6px; font-size: 12.5px; z-index: 200; box-shadow: 0 10px 30px rgba(28,37,48,0.12);
   display: none; }
 .board-toast.show { display: block; }
+.board-toast.ok { background: #1C2530; }

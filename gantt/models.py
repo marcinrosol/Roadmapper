@@ -5,6 +5,7 @@ and point-in-time markers (milestones/key events/decision points)."""
 import datetime
 
 from django.conf import settings
+from django.core.validators import RegexValidator
 from django.db import models
 
 from projects.models import Project
@@ -56,6 +57,13 @@ class Task(models.Model):
         choices=FundingType.choices,
         default=FundingType.ALLOCATED,
         help_text="Whether the task's budget is obligated, allocated or unfunded.",
+    )
+    color = models.CharField(
+        max_length=7,
+        blank=True,
+        default="",
+        validators=[RegexValidator(r"^#[0-9a-fA-F]{6}$", "Use a color like #3C6E9E.")],
+        help_text="Leave empty to use the parent task's color, or else the project's.",
     )
     status = models.CharField(
         max_length=20, choices=Status.choices, default=Status.ON_TRACK
