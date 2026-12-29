@@ -69,11 +69,14 @@ class Project(models.Model):
         default=FundingType.ALLOCATED,
         help_text="Whether the project's own funding is obligated, allocated, unfunded or leveraged.",
     )
+    # Position on the board, set by dragging. New projects keep 0, which puts
+    # them at the top, newest first. Shared by everyone who can see the project.
+    sort_order = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["-created_at"]
+        ordering = ["sort_order", "-created_at"]
 
     def __str__(self):
         return self.name

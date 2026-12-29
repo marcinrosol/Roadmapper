@@ -10,6 +10,7 @@ app_name = "projects"
 urlpatterns = [
     path("", views.board, name="board"),
     path("board/data/", views.board_data, name="board_data"),
+    path("board/reorder/", views.board_reorder, name="board_reorder"),
     path("board/import/", views.board_import, name="board_import"),
     path(
         "portfolio/export.csv", views.portfolio_export_csv, name="portfolio_export_csv"

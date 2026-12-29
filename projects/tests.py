@@ -101,6 +101,58 @@ class BoardTests(TestCase):
         self.assertIn("Kickoff", body)
 
 
+class ProjectOrderTests(TestCase):
+    """The order of the projects on the board, set by dragging them."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user("owner", password="pass12345")
+        self.a, self.b, self.c = (
+            Project.objects.create(name=name, owner=self.owner) for name in "ABC"
+        )
+        self.client.login(username="owner", password="pass12345")
+
+    def reorder(self, ids):
+        return self.client.post(
+            reverse("projects:board_reorder"),
+            data={"projects": ids},
+            content_type="application/json",
+        ).status_code
+
+    def names(self):
+        data = self.client.get(reverse("projects:board_data")).json()
+        return "".join(p["name"] for p in data["projects"])
+
+    def test_order_is_kept_and_new_projects_go_on_top(self):
+        self.assertEqual(self.names(), "CBA")
+        self.assertEqual(self.reorder([self.b.pk, self.a.pk, self.c.pk]), 200)
+        self.assertEqual(self.names(), "BAC")
+        Project.objects.create(name="D", owner=self.owner)
+        self.assertEqual(self.names(), "DBAC")
+
+    def test_ignores_projects_the_user_cannot_see(self):
+        stranger = User.objects.create_user("stranger", password="pass12345")
+        hidden = Project.objects.create(name="H", owner=stranger)
+        self.assertEqual(self.reorder([hidden.pk, 99999, self.a.pk]), 200)
+        hidden.refresh_from_db()
+        self.assertEqual(hidden.sort_order, 0)
+
+    def test_rejects_anything_but_a_list_of_ids(self):
+        self.assertEqual(self.reorder("nonsense"), 400)
+        self.assertEqual(self.reorder(None), 400)
+        self.assertEqual(self.names(), "CBA")
+
+    def test_order_survives_export_and_import(self):
+        self.reorder([self.b.pk, self.a.pk, self.c.pk])
+        exported = self.client.get(reverse("projects:portfolio_export_json")).json()
+        self.reorder([self.c.pk, self.b.pk, self.a.pk])
+        self.client.post(
+            reverse("projects:board_import"),
+            data=exported,
+            content_type="application/json",
+        )
+        self.assertEqual(self.names(), "BAC")
+
+
 class HtmlExportTests(TestCase):
     """The view-only copy of the board in a single HTML file."""
 

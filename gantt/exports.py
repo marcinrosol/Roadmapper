@@ -119,6 +119,7 @@ def build_project_export(project):
         "own_budget": str(project.own_budget),
         "funding_type": project.funding_type,
         "color": project.color,
+        "sort_order": project.sort_order,
         "tasks": [
             {
                 "id": t.id,
@@ -230,6 +231,8 @@ def _import_one_project(user, pdata):
         project.status if project.pk else Project.Status.ACTIVE
     )
     project.color = pdata.get("color") or project.color or "#3C6E9E"
+    if isinstance(pdata.get("sort_order"), int):
+        project.sort_order = max(pdata["sort_order"], 0)
     # Absent in files exported before projects had their own dates and funding,
     # in which case an existing project keeps what it has.
     try:

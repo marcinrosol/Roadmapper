@@ -38,6 +38,7 @@ active development of the board — same trick used on board.js below.
   window.BOARD_EXPORT_PORTFOLIO_JSON_URL = "{% url 'projects:portfolio_export_json' %}";
   window.BOARD_EXPORT_PROJECT_HTML_TEMPLATE = "{% url 'projects:project_export_html' 0 %}";
   window.BOARD_EXPORT_PORTFOLIO_HTML_URL = "{% url 'projects:portfolio_export_html' %}";
+  window.BOARD_REORDER_URL = "{% url 'projects:board_reorder' %}";
   window.BOARD_IMPORT_URL = "{% url 'projects:board_import' %}";
   {% comment %}
   Deep-link support: ?project=<id> on this page's own URL tells board.js
