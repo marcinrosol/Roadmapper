@@ -1,6 +1,7 @@
 """Domain models for the Gantt app: hierarchical tasks, the dependency links
 that drive scheduling between them, purely visual transitions between tasks,
-and point-in-time markers (milestones/key events/decision points)."""
+and point-in-time markers (milestones/key events/decision points/
+demonstrations)."""
 
 import datetime
 
@@ -161,8 +162,8 @@ class TaskTransition(models.Model):
 
 
 class TaskMarker(models.Model):
-    """A milestone, key event, or decision point on a specific date, attached to
-    a task or (with no task) directly to the project. Rendered as a large
+    """A milestone, key event, decision point, or demonstration on a specific
+    date, attached to a task or (with no task) directly to the project. Rendered as a large
     indicator on top of that task's or project's bar, distinct from its own
     start/end dates."""
 
@@ -170,6 +171,7 @@ class TaskMarker(models.Model):
         MILESTONE = "milestone", "Milestone"
         KEY_EVENT = "key_event", "Key event"
         DECISION_POINT = "decision_point", "Decision point"
+        DEMONSTRATION = "demonstration", "Demonstration"
 
     project = models.ForeignKey(
         Project, on_delete=models.CASCADE, related_name="task_markers"

@@ -298,13 +298,13 @@ class ProjectMarkerTests(TestCase):
         self.project = Project.objects.create(name="Marked", owner=self.owner)
         self.client.login(username="owner", password="pass12345")
 
-    def create(self):
+    def create(self, marker_type="milestone"):
         return self.client.post(
             "/api/markers/",
             data={
                 "project": self.project.pk,
                 "task": None,
-                "marker_type": "milestone",
+                "marker_type": marker_type,
                 "on_date": "2026-07-15",
                 "description": "Launch",
             },
@@ -333,6 +333,12 @@ class ProjectMarkerTests(TestCase):
         self.create()
         response = self.client.get(f"/projects/{self.project.pk}/export.csv")
         self.assertIn("Milestone (Launch)", response.content.decode())
+
+    def test_demonstration_survives_export_and_import(self):
+        self.assertEqual(self.create("demonstration").status_code, 201)
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        self.assertEqual(import_board_data(self.owner, data)["warnings"], [])
+        self.assertEqual(self.project.task_markers.get().marker_type, "demonstration")
 
 
 class TaskFundingTests(TestCase):
