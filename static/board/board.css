@@ -375,8 +375,12 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 .icon-btn.remove:hover { background: #b91c1c; }
 .icon-btn.cancel { background: #9ca3af; }
 .icon-btn.cancel:hover { background: #6b7280; }
-.board-swatches { display: flex; gap: 8px; }
-.board-swatches .sw { width: 22px; height: 22px; border-radius: 3px; cursor: pointer; border: 2px solid transparent; }
+.board-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.board-swatches .sw { width: 22px; height: 22px; border-radius: 3px; cursor: pointer; border: 2px solid transparent; padding: 0; box-sizing: border-box; }
+.board-swatches .sw.follow { flex: 0 0 100%; height: 26px; text-align: left; padding: 0 7px; font: inherit; font-size: 11px; color: var(--ink); background: linear-gradient(var(--follow), var(--follow)) 5px center / 10px 10px no-repeat var(--panel); padding-left: 20px; border-color: var(--line); }
+.board-swatches .sw.custom { position: relative; overflow: hidden; background: conic-gradient(#c33, #cc3, #3c3, #3cc, #33c, #c3c, #c33); }
+.board-swatches .sw.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; padding: 0; cursor: pointer; }
+.board-swatches .sw:focus-visible, .board-swatches .sw.custom:focus-within { outline: 2px solid var(--ink-soft); outline-offset: 1px; }
 .board-swatches .sw.sel { border-color: var(--ink); }
 .board-drawer-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
 .board-drawer-foot .btn { flex: 1; justify-content: center; }

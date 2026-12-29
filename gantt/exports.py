@@ -7,6 +7,7 @@ import datetime
 from decimal import Decimal, InvalidOperation
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from projects.models import Project, project_dates_error
@@ -127,6 +128,7 @@ def build_project_export(project):
                 "duration": t.duration,
                 "budget": str(t.budget),
                 "funding_type": t.funding_type,
+                "color": t.color,
                 "status": t.status,
                 "task_type": t.task_type,
                 "assignee_username": t.assignee.username if t.assignee_id else None,
@@ -275,6 +277,11 @@ def _import_one_project(user, pdata):
             funding_type = tdata.get("funding_type") or Task.FundingType.ALLOCATED
             if funding_type not in Task.FundingType.values:
                 raise ValueError(f"unknown funding type '{funding_type}'")
+            color = tdata.get("color") or ""  # absent in older files
+            try:
+                Task._meta.get_field("color").run_validators(color)
+            except ValidationError:
+                raise ValueError(f"unknown color '{color}'")
             task = Task.objects.create(
                 project=project,
                 name=tdata.get("name") or "Untitled task",
@@ -282,6 +289,7 @@ def _import_one_project(user, pdata):
                 duration=tdata.get("duration", 1),
                 budget=budget,
                 funding_type=funding_type,
+                color=color,
                 status=tdata.get("status") or Task.Status.ON_TRACK,
                 task_type=tdata.get("task_type") or Task.TaskType.TASK,
                 assignee=assignee,

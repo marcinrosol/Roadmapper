@@ -242,6 +242,13 @@
   function projectColor(p) {
     return p.color || PROJECT_COLORS[p.id % PROJECT_COLORS.length];
   }
+  // A task's own color, or else that of the nearest task above it with one, or
+  // else the project's.
+  function taskColor(t) { return t.color || inheritedColor(t.parent, t.project); }
+  function inheritedColor(parentId, projectId) {
+    for (var t = taskById[parentId], guard = 0; t && guard < 30; t = taskById[t.parent], guard++) if (t.color) return t.color;
+    return projectColor(projectById[projectId]);
+  }
 
   /* ============ accessors ============ */
   function taskStartDate(t) { return parseDate(t.start_date); }
@@ -1263,7 +1270,7 @@
           var noChev = document.createElement('span'); noChev.style.width = '32px'; noChev.style.flexShrink = '0';
           row.appendChild(noChev);
         }
-        var sw2 = document.createElement('span'); sw2.className = 'swatch'; sw2.style.background = projectColor(r.project);
+        var sw2 = document.createElement('span'); sw2.className = 'swatch'; sw2.style.background = taskColor(r.task);
         row.appendChild(sw2);
         var nm2 = document.createElement('span'); nm2.className = 'name task'; nm2.textContent = nm2.title = r.task.name;
         row.appendChild(nm2);
@@ -1598,14 +1605,14 @@
         if (r.hasChildren) {
           var range = taskRange(t.id);
           var x0s = xFor(range.start), x1s = xFor(range.end);
-          var sumBar = makeBar(projectColor(r.project), x0s, Math.max(x1s - x0s, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, false, false, taskMoney(t.id));
+          var sumBar = makeBar(taskColor(t), x0s, Math.max(x1s - x0s, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, false, false, taskMoney(t.id));
           sumBar.classList.add('rollup');
           if (isCritTask) sumBar.classList.add('critical');
           sumBar.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(sumBar);
         } else {
           var x0 = xFor(taskStartDate(t)), x1 = xFor(taskEndDate(t));
-          var bar2 = makeBar(projectColor(r.project), x0, Math.max(x1 - x0, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, true, t.status, taskMoney(t.id));
+          var bar2 = makeBar(taskColor(t), x0, Math.max(x1 - x0, Math.max(state.pxPerDay * 0.6, 4)), top, t.name, true, t.status, taskMoney(t.id));
           if (isCritTask) bar2.classList.add('critical');
           bar2.onclick = function () { openTaskDrawer(t.id, r.project.id); focusTask(t.id); };
           inner.appendChild(bar2);
@@ -1940,6 +1947,53 @@
     f.innerHTML = '<label for="' + id + '">' + label + '</label><input type="date" id="' + id + '" value="' + val + '">';
     return f;
   }
+  // Color picker: the palette, any other color, and (tasks only) following what
+  // it's under, given as { label, color }, which is stored as ''. onPick gets the
+  // color to show. Returns { field, value(), follow(newFollowed) }.
+  function fieldColor(chosen, followed, onPick) {
+    var f = document.createElement('div'); f.className = 'board-field';
+    var label = document.createElement('label'); label.textContent = 'Color'; f.appendChild(label);
+    var wrap = document.createElement('div'); wrap.className = 'board-swatches';
+    f.appendChild(wrap);
+    chosen = chosen || '';
+    function pick(c) { chosen = c; draw(); onPick(c || followed.color); }
+    function swatch(value, title) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'sw'; b.title = title;
+      b.setAttribute('aria-label', title);
+      b.onclick = function () { pick(value); };
+      wrap.appendChild(b);
+      return b;
+    }
+    var follow = followed ? swatch('', '') : null;
+    if (follow) follow.classList.add('follow');
+    var palette = PROJECT_COLORS.map(function (c) { var b = swatch(c, c); b.style.background = c; return b; });
+    var custom = document.createElement('span'); custom.className = 'sw custom'; custom.title = 'Any other color';
+    var input = document.createElement('input'); input.type = 'color'; input.setAttribute('aria-label', custom.title);
+    input.oninput = function () { pick(input.value.toUpperCase()); };
+    custom.appendChild(input);
+    wrap.appendChild(custom);
+    function draw() {
+      if (follow) {
+        follow.textContent = follow.title = followed.label;
+        follow.setAttribute('aria-label', followed.label);
+        follow.style.setProperty('--follow', followed.color);
+        mark(follow, !chosen);
+      }
+      var at = PROJECT_COLORS.indexOf(chosen.toUpperCase());
+      palette.forEach(function (b, i) { mark(b, i === at); });
+      var other = !!chosen && at === -1;
+      custom.style.background = other ? chosen : '';
+      custom.classList.toggle('sel', other);
+      input.value = (chosen || (followed && followed.color) || PROJECT_COLORS[0]).toLowerCase();
+    }
+    function mark(b, on) { b.classList.toggle('sel', on); b.setAttribute('aria-pressed', String(on)); }
+    draw();
+    return {
+      field: f,
+      value: function () { return chosen; },
+      follow: function (now) { followed = now; draw(); if (!chosen) onPick(now.color); },
+    };
+  }
   // One free-text amount plus which kind of money it is.
   function fieldFunding(budget, type, color) {
     var f = document.createElement('div'); f.className = 'board-field board-funding';
@@ -2066,7 +2120,7 @@
     var project = projectById[projectId];
     var defaults = defaultDatesInProject(project);
     var t = isNew
-      ? { id: null, project: projectId, parent: presetParentId || null, name: '', assignee: null, start_date: fmtDate(defaults.start), end_date: fmtDate(addDays(defaults.start, defaults.duration)), duration: defaults.duration, status: 'on_track', budget: 0, funding_type: 'allocated' }
+      ? { id: null, project: projectId, parent: presetParentId || null, name: '', assignee: null, start_date: fmtDate(defaults.start), end_date: fmtDate(addDays(defaults.start, defaults.duration)), duration: defaults.duration, status: 'on_track', budget: 0, funding_type: 'allocated', color: '' }
       : taskById[taskId];
     var editable = canEdit[projectId];
     var hasKids = !isNew && !isLeaf(t.id);
@@ -2110,7 +2164,7 @@
 
       body.appendChild(fieldSelect('Status', 'bf-status', t.status, [['on_track', 'On track'], ['at_risk', 'At risk'], ['complete', 'Complete']]));
     }
-    body.appendChild(fieldFunding(t.budget, t.funding_type, projectColor(project)));
+    body.appendChild(fieldFunding(t.budget, t.funding_type, taskColor(t)));
     // Live check of the typed amount against this task's subtasks, and against
     // the amount of the parent task or project it's under.
     var moneyCheck = document.createElement('div'); moneyCheck.className = 'board-money-check';
@@ -2152,6 +2206,15 @@
     body.querySelector('.board-funding').addEventListener('input', onFundingChange); // the amount and the radio buttons
     document.getElementById('bf-parent').addEventListener('change', onFundingChange);
     refreshMoneyCheck();
+
+    var funding = body.querySelector('.board-funding'), parentSelect = document.getElementById('bf-parent');
+    function followed() {
+      var parent = taskById[parentSelect.value];
+      return { label: parent ? 'Same as parent task' : 'Same as project', color: inheritedColor(parent ? parent.id : null, projectId) };
+    }
+    var color = fieldColor(t.color, followed(), function (c) { funding.style.setProperty('--bar-color', c); });
+    parentSelect.addEventListener('change', function () { color.follow(followed()); });
+    body.appendChild(color.field);
 
     // "Relationships" is a collapsible section (dependencies/
     // transitions) rather than always-open fields, since most tasks have none;
@@ -2424,6 +2487,7 @@
           parent: parentVal ? parseInt(parentVal, 10) : null,
           assignee: assigneeVal ? parseInt(assigneeVal, 10) : null,
           budget: budget,
+          color: color.value(),
         };
         // With no amount of its own, the buttons show its subtasks' type instead.
         if (budget || !hasKids) values.funding_type = fundingType();
@@ -2864,7 +2928,7 @@
     var parentId = parent ? parent.id : null;
     openPopup(at, {
       title: 'Add under “' + (parent || project).name + '”',
-      types: [['task', 'Task', '▬', projectColor(project)]].concat(markerTypeOptions()),
+      types: [['task', 'Task', '▬', parent ? taskColor(parent) : projectColor(project)]].concat(markerTypeOptions()),
       type: 'task',
       nameRequired: true,
       submitLabel: 'Add',
@@ -3035,19 +3099,8 @@
     funding.addEventListener('input', onFundingChange); // the amount and the radio buttons
     refreshMoneyCheck();
 
-    var swatchField = document.createElement('div'); swatchField.className = 'board-field';
-    var swLabel = document.createElement('label'); swLabel.textContent = 'Color';
-    swatchField.appendChild(swLabel);
-    var swWrap = document.createElement('div'); swWrap.className = 'board-swatches';
-    var chosen = p.color;
-    PROJECT_COLORS.forEach(function (c) {
-      var sw = document.createElement('div'); sw.className = 'sw' + (c === chosen ? ' sel' : '');
-      sw.style.background = c;
-      sw.onclick = function () { chosen = c; Array.prototype.forEach.call(swWrap.children, function (el) { el.classList.remove('sel'); }); sw.classList.add('sel'); funding.style.setProperty('--bar-color', c); };
-      swWrap.appendChild(sw);
-    });
-    swatchField.appendChild(swWrap);
-    body.appendChild(swatchField);
+    var color = fieldColor(p.color, null, function (c) { funding.style.setProperty('--bar-color', c); });
+    body.appendChild(color.field);
 
     if (!isNew) {
       var ownerInfo = document.createElement('div'); ownerInfo.className = 'board-field';
@@ -3083,7 +3136,7 @@
         var values = {
           name: name || p.name || 'Untitled project',
           status: document.getElementById('bf-pstatus').value,
-          color: chosen,
+          color: color.value(),
           start_date: startInput.value || null,
           end_date: endInput.value || null,
           own_budget: amount,

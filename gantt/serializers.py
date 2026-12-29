@@ -26,6 +26,7 @@ class TaskSerializer(serializers.ModelSerializer):
             "duration",
             "budget",
             "funding_type",
+            "color",
             "status",
             "task_type",
             "assignee",

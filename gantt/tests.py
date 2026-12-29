@@ -461,3 +461,29 @@ class TaskFundingTests(TestCase):
         exported_task["funding_type"] = "nonsense"
         with self.assertRaises(ValueError):
             import_board_data(self.owner, data)
+
+    def test_task_color(self):
+        task = self.add("A", 0, "allocated")
+        url = f"/api/tasks/{task.pk}/"
+
+        def patch(value):
+            return self.client.patch(
+                url, data={"color": value}, content_type="application/json"
+            ).status_code
+
+        self.assertEqual(patch("red;"), 400)
+        self.assertEqual(patch("#12AB9f"), 200)
+        data = json.loads(json.dumps(build_board_export([self.project])))
+        import_board_data(self.owner, data)
+        self.assertEqual(self.project.tasks.get().color, "#12AB9f")
+
+        exported_task = data["projects"][0]["tasks"][0]
+        exported_task["color"] = "red;"
+        with self.assertRaises(ValueError):
+            import_board_data(self.owner, data)
+        del exported_task["color"]  # as in older export files
+        import_board_data(self.owner, data)
+        self.assertEqual(self.project.tasks.get().color, "")
+        task = self.project.tasks.get()
+        url = f"/api/tasks/{task.pk}/"
+        self.assertEqual((patch("#123456"), patch("")), (200, 200))
