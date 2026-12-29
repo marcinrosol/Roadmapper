@@ -824,13 +824,13 @@
     syncHeaderScroll();
   }
 
-  // Every separate piece of money in the current view with the dates it covers:
+  // Every separate piece of money in the current view with the day it starts:
   // each task's or project's own amount, less what's already counted under it.
   function datedMoney() {
     var found = [];
     function add(own, below, dates) {
       var rest = cents(own.amount - allMoney(below));
-      if (rest > 0 && dates) found.push({ amount: rest, type: own.type, start: dates.start, end: dates.end });
+      if (rest > 0 && dates) found.push({ amount: rest, type: own.type, start: dates.start });
     }
     projects.forEach(function (p) {
       if (state.view !== 'portfolio' && p.id !== state.view) return;
@@ -847,8 +847,8 @@
   }
   // The strip under the timeline: for each fiscal quarter, everything obligated
   // from the start through the end of it, as a share of the whole total budget
-  // (obligated + allocated). Money is spread evenly over the days of its task or
-  // project to work out how much of it falls by then.
+  // (obligated + allocated). Money is obligated all at once, on the day its task or
+  // project starts.
   function renderObligatedTrack() {
     var inner = document.getElementById('board-track-inner');
     inner.style.width = state.range.totalWidth + 'px';
@@ -857,8 +857,7 @@
     var total = totalBudget(viewMoney());
     getQuarterSegments(state.range.start, state.range.end).forEach(function (seg) {
       var obligated = cents(pieces.reduce(function (sum, m) {
-        var days = Math.max(dayDiff(m.start, m.end), 1); // something on a single day still counts
-        return sum + m.amount * Math.min(Math.max(dayDiff(m.start, seg.end), 0) / days, 1);
+        return dayDiff(m.start, seg.end) > 0 ? sum + m.amount : sum; // seg.end is the next quarter's first day
       }, 0));
       var share = total > 0 ? obligated / total : 0;
       // Only exactly none or all of it reads as 0% or 100%.
