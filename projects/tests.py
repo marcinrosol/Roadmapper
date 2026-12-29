@@ -1,12 +1,14 @@
 """Tests for project visibility rules and the board/portfolio views."""
 
 import datetime
+import json
+import re
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from gantt.models import Task
+from gantt.models import Task, TaskTransition
 
 from .models import Project, ProjectMembership
 
@@ -97,3 +99,63 @@ class BoardTests(TestCase):
         body = response.content.decode()
         self.assertIn("Project", body.splitlines()[0])
         self.assertIn("Kickoff", body)
+
+
+class HtmlExportTests(TestCase):
+    """The view-only copy of the board in a single HTML file."""
+
+    def setUp(self):
+        self.owner = User.objects.create_user("owner", password="pass12345")
+        self.project = self.make_project("Mine </script><b>", self.owner)
+        self.other = self.make_project("Other", self.owner)
+        TaskTransition.objects.create(
+            project=self.project,
+            from_task=self.project.tasks.get(),
+            to_task=self.other.tasks.get(),
+            on_date=datetime.date(2026, 7, 2),
+        )
+        self.client.login(username="owner", password="pass12345")
+
+    def make_project(self, name, owner):
+        project = Project.objects.create(name=name, owner=owner)
+        Task.objects.create(
+            project=project,
+            name=f"{name} task",
+            start_date=datetime.date(2026, 7, 1),
+            duration=3,
+        )
+        return project
+
+    def export(self, url):
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(".html", response["Content-Disposition"])
+        body = response.content.decode()
+        # A stray closing tag in the script or data would cut it short.
+        self.assertEqual(body.count("<script"), body.count("</script>") + 1)
+        self.assertNotIn("csrfmiddlewaretoken", body)
+        data = re.search(r'<script id="board-data"[^>]*>(.*?)</script>', body, re.S)
+        return json.loads(data[1])
+
+    def test_portfolio_has_every_visible_project_and_no_others(self):
+        stranger = User.objects.create_user("stranger", password="pass12345")
+        self.make_project("Hidden", stranger)
+        data = self.export(reverse("projects:portfolio_export_html"))
+        names = {p["name"] for p in data["projects"]}
+        self.assertEqual(names, {self.project.name, "Other"})
+        self.assertEqual(len(data["tasks"]), 2)
+        self.assertEqual(len(data["transitions"]), 1)
+        self.assertEqual(data["can_edit"], {})
+
+    def test_project_export_has_only_that_project(self):
+        url = reverse("projects:project_export_html", args=[self.project.pk])
+        data = self.export(url)
+        self.assertEqual([p["name"] for p in data["projects"]], [self.project.name])
+        self.assertEqual(len(data["tasks"]), 1)
+        self.assertEqual(data["transitions"], [])
+
+    def test_outsider_cannot_export_a_project(self):
+        User.objects.create_user("outsider", password="pass12345")
+        self.client.login(username="outsider", password="pass12345")
+        url = reverse("projects:project_export_html", args=[self.project.pk])
+        self.assertEqual(self.client.get(url).status_code, 404)

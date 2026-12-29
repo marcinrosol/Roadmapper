@@ -6,7 +6,9 @@ that roll up automatically to their parents. Tasks can depend on one another,
 transition into tasks in *other* projects, and carry milestone / key-event /
 decision-point / demonstration markers. The board renders a portfolio view across all
 projects and a drill-in view per project, with fiscal-year/quarter timeline
-bands, a critical-path highlighter, filtering, and CSV/JSON export.
+bands, a critical-path highlighter, filtering, CSV/JSON export, and
+a view-only HTML export: one file anyone can open in a browser, with no server
+or login.
 
 The frontend is a single dependency-free JavaScript file
 (`static/board/board.js`) talking to a Django REST Framework API — no

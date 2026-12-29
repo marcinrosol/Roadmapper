@@ -13,80 +13,7 @@ active development of the board — same trick used on board.js below.
 {% endblock %}
 
 {% block content %}
-<div class="board-app" id="board-app">
-
-  <div class="board-toolbar">
-    <div class="board-crumbs" id="board-crumbs"></div>
-    <div class="board-spacer"></div>
-    <span class="board-save-status" id="board-save-status" role="status">All changes saved</span>
-    <button type="button" class="board-discard" id="board-discard-failed" hidden>Discard</button>
-    <button type="button" class="btn" id="board-save-all" disabled>Save all changes</button>
-    <button class="btn secondary" id="board-edit-project-btn" style="display:none;">Edit project</button>
-    <button class="btn secondary" id="board-add-btn"></button>
-  </div>
-
-  <div class="board-filterbar">
-    <div class="board-search-wrap">
-      <span class="icon">&#128269;</span>
-      <input type="text" id="board-search" placeholder="Search tasks, owners, projects&hellip;">
-    </div>
-    <div class="board-chipgroup" id="board-status-chips"></div>
-    <div class="board-fb-actions">
-      <div class="board-zoom">
-        <button type="button" id="board-zoom-out" title="Zoom out">&minus;</button>
-        <input type="range" id="board-zoom-slider" min="6" max="40" value="22" style="width:80px;">
-        <button type="button" id="board-zoom-in" title="Zoom in">+</button>
-      </div>
-      <button class="btn secondary" id="board-critical-btn">Critical path</button>
-      <a class="btn secondary" id="board-export-csv" href="#">Export CSV</a>
-      <a class="btn secondary" id="board-export-json" href="#">Export JSON</a>
-      <button class="btn secondary" id="board-import-btn">Import JSON</button>
-      <input type="file" id="board-import-file" accept="application/json" style="display:none;">
-      <button class="btn secondary" id="board-snapshot-btn">Snapshot PNG</button>
-    </div>
-  </div>
-
-  <div class="board-substrip" id="board-stat-strip"></div>
-
-  <div class="board-main-row">
-    <div class="board-wrapper">
-      {# Before the header and body so board.css can shift the timeline over while it is open. #}
-      <div class="board-drawer" id="board-drawer">
-        <div class="board-drawer-head"><h3 id="board-drawer-title">Task</h3><button class="board-drawer-close" id="board-drawer-close">&times;</button></div>
-        <div class="board-drawer-body" id="board-drawer-body"></div>
-        <div class="board-drawer-foot" id="board-drawer-foot"></div>
-      </div>
-      <div class="board-header">
-        <div class="board-corner" id="board-corner-label">
-          <span>Project / Task</span>
-          <select id="board-collapse-level" title="Collapse to level"></select>
-        </div>
-        <div class="board-tl-head-scroll" id="board-tl-head-scroll"><div class="board-tl-head-inner" id="board-tl-head-inner"></div></div>
-      </div>
-      <div class="board-body">
-        <div class="board-label-scroll" id="board-label-scroll"><div class="board-label-inner" id="board-label-inner"></div></div>
-        <div class="board-timeline-scroll" id="board-timeline-scroll"><div class="board-timeline-inner" id="board-timeline-inner"></div></div>
-      </div>
-      <div class="board-track">
-        <div class="board-track-label">% Obligated <small>by quarter</small></div>
-        <div class="board-track-scroll" id="board-track-scroll"><div class="board-track-inner" id="board-track-inner"></div></div>
-      </div>
-    </div>
-
-    <div class="board-markers-panel" id="board-markers-panel">
-      <div class="board-markers-panel-head">
-        <span>Milestones, Key Events, Decision Points &amp; Demonstrations</span>
-        <select id="board-markers-sort" class="board-markers-sort" title="Sort order">
-          <option value="date">By date</option>
-          <option value="type">Group by type</option>
-        </select>
-      </div>
-      <div class="board-markers-panel-body" id="board-markers-list"></div>
-    </div>
-  </div>
-</div>
-
-<div class="board-toast" id="board-toast"></div>
+{% include "projects/_board.html" %}
 
 <script>
   {% comment %}
@@ -109,6 +36,8 @@ active development of the board — same trick used on board.js below.
   window.BOARD_EXPORT_PORTFOLIO_CSV_URL = "{% url 'projects:portfolio_export_csv' %}";
   window.BOARD_EXPORT_PROJECT_JSON_TEMPLATE = "/projects/0/export.json";
   window.BOARD_EXPORT_PORTFOLIO_JSON_URL = "{% url 'projects:portfolio_export_json' %}";
+  window.BOARD_EXPORT_PROJECT_HTML_TEMPLATE = "{% url 'projects:project_export_html' 0 %}";
+  window.BOARD_EXPORT_PORTFOLIO_HTML_URL = "{% url 'projects:portfolio_export_html' %}";
   window.BOARD_IMPORT_URL = "{% url 'projects:board_import' %}";
   {% comment %}
   Deep-link support: ?project=<id> on this page's own URL tells board.js

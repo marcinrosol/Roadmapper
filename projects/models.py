@@ -35,6 +35,7 @@ class Project(models.Model):
         OBLIGATED = "obligated", "Obligated"
         ALLOCATED = "allocated", "Allocated"
         UNFUNDED = "unfunded", "Unfunded"
+        LEVERAGED = "leveraged", "Leveraged"
 
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
@@ -66,7 +67,7 @@ class Project(models.Model):
         max_length=20,
         choices=FundingType.choices,
         default=FundingType.ALLOCATED,
-        help_text="Whether the project's own funding is obligated, allocated or unfunded.",
+        help_text="Whether the project's own funding is obligated, allocated, unfunded or leveraged.",
     )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -87,7 +88,8 @@ class Project(models.Model):
 
     @property
     def budget(self):
-        """Total budget: obligated plus allocated money; unfunded isn't part of it.
+        """Total budget: obligated plus allocated money. Unfunded and leveraged
+        (someone else's) money isn't part of it.
 
         The project and any task can have their own amount. One with (sub)tasks
         counts what they add up to, plus whatever is left of its own amount
@@ -98,19 +100,22 @@ class Project(models.Model):
             children.setdefault(task.parent_id, []).append(task)
 
         def money(parent_id, amount, funding_type):
-            """(funded, unfunded) for something with this amount of its own and
-            these tasks under it."""
-            funded = unfunded = Decimal(0)
+            """(money in the budget, money outside it) for something with this
+            amount of its own and these tasks under it."""
+            inside = outside = Decimal(0)
             for child in children.get(parent_id, []):
-                child_funded, child_unfunded = money(
+                child_inside, child_outside = money(
                     child.pk, child.budget, child.funding_type
                 )
-                funded += child_funded
-                unfunded += child_unfunded
-            rest = max(amount - funded - unfunded, Decimal(0))
-            if funding_type == self.FundingType.UNFUNDED:
-                return funded, unfunded + rest
-            return funded + rest, unfunded
+                inside += child_inside
+                outside += child_outside
+            rest = max(amount - inside - outside, Decimal(0))
+            if funding_type in (
+                self.FundingType.UNFUNDED,
+                self.FundingType.LEVERAGED,
+            ):
+                return inside, outside + rest
+            return inside + rest, outside
 
         # Top-level tasks have no parent, so they're the ones under None.
         return money(None, Decimal(self.own_budget), self.funding_type)[0]

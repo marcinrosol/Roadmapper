@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+{% comment %}
+The view-only copy of the board made by "Export HTML": one file holding the
+styles, script and data, so it opens from disk with no server or internet. The
+policy below blocks it from loading or sending anything.
+{% endcomment %}
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }} – {{ exported_on|date:"M j, Y" }}</title>
+    {% include "core/_base_styles.html" %}
+    <style>{{ board_css|safe }}</style>
+</head>
+<body>
+<header>
+    <strong>{{ title }}</strong>
+    <span>View-only copy from {{ exported_on|date:"M j, Y" }}</span>
+</header>
+<main class="board-main">
+{% include "projects/_board.html" with view_only=True %}
+</main>
+{{ board_data|json_script:"board-data" }}
+<script>
+  window.BOARD_VIEW_ONLY = true;
+  window.BOARD_INITIAL_PROJECT_ID = {{ project_id|default:"null" }};
+</script>
+<script>{{ board_js|safe }}</script>
+</body>
+</html>
