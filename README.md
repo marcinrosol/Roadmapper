@@ -22,28 +22,49 @@ frontend build step required.
 
 ## Setup
 
-### 1. Database
+### 1. Conda environment
 
-Start Postgres with Docker Compose:
-
-```bash
-docker compose up -d
-```
-
-This starts a `postgres:16` container matching the credentials in
-`docker-compose.yml` (`roadmapper` / `roadmapper`, exposed on `5432`).
-
-### 2. Python environment
+Requires [Anaconda](https://www.anaconda.com/download) or
+[Miniconda](https://docs.conda.io/en/latest/miniconda.html). From the
+repository folder:
 
 ```bash
-python -m venv venv
-# Windows
-venv\Scripts\activate
-# macOS/Linux
-source venv/bin/activate
-
+conda create -n roadmapper --override-channels -c conda-forge python=3.12 postgresql=16 pip
+conda activate roadmapper
 pip install -r requirements.txt
 ```
+
+This creates a `roadmapper` environment with Python 3.12, PostgreSQL 16 and the
+project's Python packages. Run all the commands below with it active, and rerun
+the `pip install` line whenever `requirements.txt` changes.
+
+`--override-channels -c conda-forge` gets everything from the community
+conda-forge channel, so conda doesn't ask you to accept the terms for
+Anaconda's own channels.
+
+### 2. Database
+
+Create the database once. Its files go in `pgdata/`, which git ignores:
+
+```bash
+initdb -D pgdata -U roadmapper -A trust -E UTF8
+pg_ctl -D pgdata -l postgres.log -w start
+createdb -h localhost -U roadmapper roadmapper
+```
+
+`-A trust` lets anyone on this computer connect without a password, so use it
+for local development only.
+
+Postgres doesn't start by itself after a reboot. To start and stop it later:
+
+```bash
+pg_ctl -D pgdata -l postgres.log -w start
+pg_ctl -D pgdata stop
+```
+
+**Docker instead:** if you'd rather run Postgres in Docker, skip the commands
+above and use `docker compose up -d`. Don't run both, since they share port
+`5432`.
 
 ### 3. Environment variables
 
@@ -52,7 +73,7 @@ cp .env.example .env
 ```
 
 Edit `.env` and set at least `SECRET_KEY` to a unique value. `DATABASE_URL`
-should already match the Docker Compose Postgres instance.
+already matches the database from step 2, with either conda or Docker.
 
 | Variable | Purpose |
 |---|---|
@@ -95,7 +116,19 @@ wipe and reseed a project that does.
 python manage.py runserver
 ```
 
-Visit `http://127.0.0.1:8000/` and log in with `test` / `test`.
+Visit `http://127.0.0.1:8000/` and log in with `test` / `test`. Press Ctrl+C to
+stop the server.
+
+### Starting it again later
+
+```bash
+conda activate roadmapper
+pg_ctl -D pgdata -l postgres.log -w start
+python manage.py migrate
+python manage.py runserver
+```
+
+`migrate` only does something when an update has changed the database.
 
 ## Project layout
 
@@ -108,6 +141,8 @@ Visit `http://127.0.0.1:8000/` and log in with `test` / `test`.
 | `config` | Django settings (`config/settings/{base,dev,prod}.py`), URL root, WSGI/ASGI entrypoints. |
 
 ## Running tests
+
+With the conda environment active and Postgres running:
 
 ```bash
 python manage.py test
