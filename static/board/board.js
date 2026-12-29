@@ -178,6 +178,7 @@
     deleteLink: function (id) { return apiRequest("DELETE", window.BOARD_API_LINKS_URL + id + "/"); },
     createProject: function (data) { return apiRequest("POST", window.BOARD_API_PROJECTS_URL, data); },
     updateProject: function (id, data) { return apiRequest("PATCH", window.BOARD_API_PROJECTS_URL + id + "/", data); },
+    reorderProjects: function (ids) { return apiRequest("POST", window.BOARD_REORDER_URL, { projects: ids }); },
     deleteProject: function (id) { return apiRequest("DELETE", window.BOARD_API_PROJECTS_URL + id + "/"); },
     createTransition: function (data) { return apiRequest("POST", window.BOARD_API_TRANSITIONS_URL, data); },
     updateTransition: function (id, data) { return apiRequest("PATCH", window.BOARD_API_TRANSITIONS_URL + id + "/", data); },
@@ -1250,6 +1251,11 @@
       row.style.top = (i * ROW_H) + 'px'; row.style.height = ROW_H + 'px';
       if (r.type === 'task') row.dataset.taskId = r.task.id;
       if (r.type === 'project') {
+        if (canReorder()) {
+          row.classList.add('movable');
+          row.dataset.projectId = r.project.id;
+          row.appendChild(projectGrip(r.project));
+        }
         var chev = document.createElement('span');
         chev.className = 'chev' + (state.expanded['p' + r.project.id] ? ' expanded' : '');
         chev.textContent = '▸';
@@ -1325,6 +1331,130 @@
       inner.appendChild(addRow);
     }
     restoreMoneyField();
+  }
+
+  /* ---- reordering projects ---- */
+  // Projects can be dragged up and down by their row, or by its grip on a touch
+  // screen, where dragging the row scrolls. The arrow keys work on the grip too.
+  function canReorder() { return !viewOnly && state.view === 'portfolio' && projects.length > 1; }
+  function shownProjects() { return lastRows.filter(function (r) { return r.type === 'project'; }).map(function (r) { return r.project; }); }
+  function projectGrip(p) {
+    var el = document.createElement('button');
+    el.type = 'button'; el.className = 'grip';
+    el.title = 'Drag to move, or use the up and down arrow keys';
+    el.setAttribute('aria-label', 'Move “' + p.name + '”, ' + (projects.indexOf(p) + 1) + ' of ' + projects.length);
+    el.onclick = function (e) { e.stopPropagation(); };
+    el.onkeydown = function (e) {
+      if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+      e.preventDefault();
+      var at = shownProjects().indexOf(p);
+      moveProject(p, e.key === 'ArrowUp' ? at - 1 : at + 2);
+      var again = document.querySelector('.board-row-label[data-project-id="' + p.id + '"] .grip');
+      if (again) again.focus();
+    };
+    return el;
+  }
+  // Moves a project in front of the one at `slot` in the list as shown (which a
+  // filter may have shortened), or behind the last one.
+  function moveProject(p, slot) {
+    var shown = shownProjects(), at = shown.indexOf(p);
+    if (at === -1 || slot < 0 || slot > shown.length || slot === at || slot === at + 1) return;
+    projects.splice(projects.indexOf(p), 1);
+    projects.splice(slot < shown.length ? projects.indexOf(shown[slot]) : projects.indexOf(shown[slot - 1]) + 1, 0, p);
+    render();
+    saveProjectOrder();
+  }
+  var orderSaves = Promise.resolve(); // one at a time, so the last one wins
+  function saveProjectOrder() {
+    var change = { projects: projects.map(function (p) { return p.id; }) };
+    orderSaves = orderSaves.then(function () { return Api.reorderProjects(change.projects); }).then(function () {
+      dropFailed('project-order', change);
+    }, function (err) {
+      dropFailed('project-order', change); // an older order that also failed
+      keepFailed('project-order', 'Project order', change, function (values) { return Api.reorderProjects(values.projects); });
+      showToast('Couldn\'t save the project order: ' + err.message);
+    });
+  }
+  document.getElementById('board-label-inner').addEventListener('pointerdown', function (e) {
+    var row = e.target.closest('.board-row-label.movable');
+    if (!row || e.button !== 0 || !e.isPrimary) return;
+    var grip = e.target.closest('.grip');
+    if (!grip && (e.pointerType === 'touch' || e.target.closest('button, .chev'))) return;
+    startProjectDrag(projectById[row.dataset.projectId], e);
+  });
+  function startProjectDrag(p, down) {
+    var inner = document.getElementById('board-label-inner'), pane = document.getElementById('board-label-scroll');
+    var line = document.createElement('div'); line.className = 'board-drop-line';
+    var dragging = false, y = down.clientY, slot = null, frame = null;
+
+    // Where it would go now: before the first project whose middle, including
+    // its tasks if they're showing, is below the pointer.
+    function update() {
+      var at = y - inner.getBoundingClientRect().top;
+      var starts = [];
+      lastRows.forEach(function (r, i) { if (r.type === 'project') starts.push(i * ROW_H); });
+      var ends = starts.slice(1).concat(lastRows.length * ROW_H);
+      slot = starts.filter(function (start, i) { return (start + ends[i]) / 2 < at; }).length;
+      var from = shownProjects().indexOf(p);
+      line.style.top = Math.max(slot < starts.length ? starts[slot] : lastRows.length * ROW_H, 2) + 'px'; // 2 = not cut off at the top
+      line.style.display = from === -1 || slot === from || slot === from + 1 ? 'none' : '';
+      // A save finishing can redraw the list, so these are put back each time.
+      if (!line.isConnected) inner.appendChild(line);
+      var row = inner.querySelector('[data-project-id="' + p.id + '"]');
+      if (row) row.classList.add('dragging');
+    }
+    function step() { // scrolls while held near the top or bottom of the list
+      var box = pane.getBoundingClientRect();
+      if (y < box.top + 30) pane.scrollTop -= 8;
+      else if (y > box.bottom - 30) pane.scrollTop += 8;
+      update();
+      frame = requestAnimationFrame(step);
+    }
+    function onMove(e) {
+      if (e.pointerId !== down.pointerId) return;
+      y = e.clientY;
+      if (dragging || Math.abs(y - down.clientY) < 5) return; // until then it may be a click
+      dragging = true;
+      document.body.classList.add('board-dragging');
+      step();
+    }
+    function finish(drop) {
+      document.removeEventListener('pointermove', onMove);
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onCancel);
+      document.removeEventListener('keydown', onKey, true);
+      if (!dragging) return;
+      cancelAnimationFrame(frame);
+      update();
+      document.body.classList.remove('board-dragging');
+      line.remove();
+      var row = inner.querySelector('.dragging');
+      if (row) row.classList.remove('dragging');
+      if (drop) moveProject(p, slot);
+    }
+    function onUp(e) {
+      if (e.pointerId !== down.pointerId) return;
+      if (dragging) ignoreNextClick();
+      y = e.clientY;
+      finish(true);
+    }
+    function onCancel(e) { if (e.pointerId === down.pointerId) finish(false); }
+    function onKey(e) {
+      if (e.key !== 'Escape' || !dragging) return;
+      e.preventDefault(); e.stopPropagation();
+      finish(false);
+      document.addEventListener('pointerup', ignoreNextClick, { once: true });
+    }
+    document.addEventListener('pointermove', onMove);
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onCancel);
+    document.addEventListener('keydown', onKey, true);
+  }
+  // Letting go after a drag also counts as a click, which would open the project.
+  function ignoreNextClick() {
+    function ignore(e) { e.preventDefault(); e.stopPropagation(); }
+    document.addEventListener('click', ignore, true);
+    setTimeout(function () { document.removeEventListener('click', ignore, true); }, 0);
   }
 
   // Redrawing the list replaces its fields, and a save can redraw it while
@@ -3157,7 +3287,7 @@
   // Shared by the drawer form and the quick-add row; callers re-render afterwards.
   function createProject(payload) {
     return Api.createProject(payload).then(function (saved) {
-      projects.unshift(saved); // the API lists newest first; match it so the row doesn't move on reload
+      projects.unshift(saved); // the API lists new ones first; match it so the row doesn't move on reload
       canEdit[saved.id] = true; // you own what you create
       rebuildIndexes();
       return saved;

@@ -160,6 +160,24 @@ def _html_export(projects, title, slug, project_id=None):
 
 @login_required
 @require_POST
+def board_reorder(request):
+    """Save the order of the projects on the board, given as a list of ids."""
+    try:
+        ids = json.loads(request.body)["projects"]
+        ids = [int(pk) for pk in ids]
+    except (KeyError, TypeError, ValueError):
+        return JsonResponse({"detail": "Expected a list of project ids."}, status=400)
+    # Skips any that were deleted, or that the user can't see.
+    projects = _visible_projects(request.user).in_bulk(ids)
+    ordered = [projects[pk] for pk in dict.fromkeys(ids) if pk in projects]
+    for position, project in enumerate(ordered, start=1):
+        project.sort_order = position
+    Project.objects.bulk_update(ordered, ["sort_order"])
+    return JsonResponse({"projects": [p.pk for p in ordered]})
+
+
+@login_required
+@require_POST
 def board_import(request):
     """Restore/merge board data previously produced by portfolio_export_json.
     Validation of the payload's structure and permissions happens inside

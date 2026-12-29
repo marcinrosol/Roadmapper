@@ -158,6 +158,16 @@
 .board-row-label:hover { background: var(--paper-alt); }
 .board-row-label.project { font-weight: 600; }
 .board-row-label.focused { background: var(--paper-alt); box-shadow: inset 3px 0 0 var(--ink); }
+/* Dragging a project to another place in the list (see startProjectDrag) */
+.board-row-label.movable { user-select: none; }
+.board-row-label .grip {
+  position: absolute; left: 4px; top: 50%; transform: translateY(-50%); width: 14px; height: 21px; padding: 3px 2px; box-sizing: border-box; border: none; border-radius: 3px;
+  background: radial-gradient(circle, var(--ink-faint) 1.2px, transparent 1.6px) 0 0 / 5px 5px; background-origin: content-box; background-clip: content-box; cursor: grab; touch-action: none;
+}
+.board-row-label .grip:hover, .board-row-label .grip:focus-visible { background-image: radial-gradient(circle, var(--ink) 1.2px, transparent 1.6px); }
+.board-row-label.dragging { opacity: 0.45; }
+.board-drop-line { position: absolute; left: 0; right: 0; height: 3px; margin-top: -2px; border-radius: 2px; background: #2563eb; z-index: 3; pointer-events: none; }
+body.board-dragging, body.board-dragging * { cursor: grabbing !important; }
 .board-row-label .chev {
   width: 32px; flex-shrink: 0; color: var(--ink-faint); font-size: 30px; line-height: 1;
   text-align: center; cursor: pointer; display: inline-block; transform: rotate(0deg);
