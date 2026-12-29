@@ -2104,6 +2104,19 @@
       if (refresh) checkButton(box, 'Roll up from ' + noun, function () { document.getElementById('bf-budget').value = ''; refresh(); });
     }
   }
+  // A project's tasks as [id, label] for a dropdown: in the board's order, with
+  // subtasks indented.
+  function taskOptions(projectId) {
+    var opts = [];
+    (function add(under, depth) {
+      if (depth > 20) return;
+      under.forEach(function (x) {
+        opts.push([x.id, '\u00a0'.repeat(depth * 4) + x.name]);
+        add(childrenOf(x.id), depth + 1);
+      });
+    })(topLevelTasks(projectId), 0);
+    return opts;
+  }
   function fieldSelect(label, id, val, opts) {
     var f = document.createElement('div'); f.className = 'board-field';
     var html = '<label for="' + id + '">' + label + '</label><select id="' + id + '">';
@@ -2142,17 +2155,9 @@
     var body = document.getElementById('board-drawer-body');
     var otherTasks = tasks.filter(function (x) { return x.project === projectId && x.id !== t.id; });
     var transitionTargets = tasks.filter(function (x) { return x.id !== t.id && canEdit[x.project]; });
-    // In the board's order, with subtasks indented. Leaves out the task itself and
-    // everything under it, since putting it there would create a cycle.
-    var parentOpts = [['', '— Top-level task —']];
-    (function addParents(under, depth) {
-      if (depth > 20) return;
-      under.forEach(function (x) {
-        if (x.id === t.id) return;
-        parentOpts.push([x.id, '\u00a0'.repeat(depth * 4) + x.name]);
-        addParents(childrenOf(x.id), depth + 1);
-      });
-    })(topLevelTasks(projectId), 0);
+    // Not under itself or anything below it, since that would create a cycle.
+    var excluded = isNew ? [] : [t.id].concat(descendantIds(t.id));
+    var parentOpts = [['', '— Top-level task —']].concat(taskOptions(projectId).filter(function (o) { return excluded.indexOf(o[0]) === -1; }));
 
     body.innerHTML = '';
     body.appendChild(fieldText('Name', 'bf-name', t.name));
@@ -2272,11 +2277,11 @@
       var list = document.getElementById('bf-dep-list');
       if (!select || !list) return;
       select.innerHTML = '<option value="">— Select a task —</option>';
-      otherTasks.forEach(function (ot) {
-        if (pendingDeps.indexOf(ot.id) > -1) return;
+      taskOptions(projectId).forEach(function (o) {
+        if (o[0] === t.id || pendingDeps.indexOf(o[0]) > -1) return;
         var opt = document.createElement('option');
-        opt.value = ot.id;
-        opt.textContent = ot.name;
+        opt.value = o[0];
+        opt.textContent = o[1];
         select.appendChild(opt);
       });
       list.innerHTML = '';
@@ -2408,25 +2413,17 @@
       var toSelect = document.createElement('select'); toSelect.id = 'bf-trans-to-task'; toSelect.style.flex = '1';
       var placeholderOpt = document.createElement('option'); placeholderOpt.value = ''; placeholderOpt.textContent = '— Select target task —';
       toSelect.appendChild(placeholderOpt);
-      var targetsByProject = {};
-      transitionTargets.forEach(function (ot) {
-        targetsByProject[ot.project] = targetsByProject[ot.project] || [];
-        targetsByProject[ot.project].push(ot);
-      });
-      // Current project's tasks first, then other editable projects, each in its own group.
-      Object.keys(targetsByProject).sort(function (a, b) {
-        if (+a === projectId) return -1;
-        if (+b === projectId) return 1;
-        return 0;
-      }).forEach(function (pid) {
-        var proj = projectById[pid];
+      // This project's tasks first, then the other editable projects in the
+      // board's order, each in its own group.
+      [project].concat(projects.filter(function (p) { return p.id !== projectId && canEdit[p.id]; })).forEach(function (p) {
         var group = document.createElement('optgroup');
-        group.label = proj ? proj.name : ('Project #' + pid);
-        targetsByProject[pid].forEach(function (ot) {
-          var opt = document.createElement('option'); opt.value = ot.id; opt.textContent = ot.name;
+        group.label = p.name;
+        taskOptions(p.id).forEach(function (o) {
+          if (o[0] === t.id) return;
+          var opt = document.createElement('option'); opt.value = o[0]; opt.textContent = o[1];
           group.appendChild(opt);
         });
-        toSelect.appendChild(group);
+        if (group.children.length) toSelect.appendChild(group);
       });
       toRow.appendChild(toSelect);
       var transAddBtn = document.createElement('button');
@@ -2531,6 +2528,7 @@
       // The task first, then its relationships. `ok` is false if one of those
       // was refused: it's been put back, with the reason under its list.
       send: function (values, skipLinks) {
+        depErrorBox.textContent = transErrorBox.textContent = '';
         var saving = isNew ? Api.createTask(values) : (values ? Api.updateTask(t.id, values) : Promise.resolve(t));
         return saving.then(function (saved) {
           if (isNew) tasks.push(saved); else Object.assign(t, saved);
