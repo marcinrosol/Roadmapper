@@ -420,7 +420,9 @@ svg.board-deps { position: absolute; top: 0; left: 0; z-index: 2; pointer-events
 
 /* z-index: 200 to sit above the drawer (which has no explicit z-index but is
    a later, non-positioned sibling) and everything else on the page. */
-.board-toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--risk);
-  color: #fff; padding: 10px 18px; border-radius: 6px; font-size: 12.5px; z-index: 200; box-shadow: var(--shadow);
+/* At the top, clear of the forms' buttons. Outside .board-app, so its colors (--risk, --ink) are written out here. */
+.board-toast { position: fixed; top: 64px; pointer-events: none; left: 50%; transform: translateX(-50%); background: #B5502C;
+  color: #fff; padding: 10px 18px; border-radius: 6px; font-size: 12.5px; z-index: 200; box-shadow: 0 10px 30px rgba(28,37,48,0.12);
   display: none; }
 .board-toast.show { display: block; }
+.board-toast.ok { background: #1C2530; }

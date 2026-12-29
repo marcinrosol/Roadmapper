@@ -138,6 +138,7 @@
         "X-CSRFToken": getCookie("csrftoken"),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
+      keepalive: true, // lets a save finish while the page is being closed
     }).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
@@ -1350,11 +1351,11 @@
     box.appendChild(select);
     return box;
   }
-  // One save at a time: the server writes the whole task, so two at once (the
-  // amount, then quickly the type) could undo each other.
+  // One save at a time, from the rows and the forms: the server writes the whole
+  // task, so two at once (the amount, then quickly the type) could undo each other.
   var rowSaves = Promise.resolve();
   function saveRowFunding(t, change) {
-    rowSaves = rowSaves.then(function () { return Api.updateTask(t.id, change); }).then(function (saved) {
+    rowSaves = rowSaves.then(function () { return Api.updateTask(t.id, change); }).then(whenReleased).then(function (saved) {
       // Only what was changed: another save of this task may be waiting.
       Object.keys(change).forEach(function (k) { t[k] = saved[k]; });
       syncOpenFunding([t.id], change);
@@ -1653,10 +1654,12 @@
 
   /* ============ toast ============ */
   var toastTimer = null;
-  // Shows a transient bottom-of-screen toast message for 4s, replacing any
+  // Shows a transient toast message for 4s, replacing any
   // currently-showing toast (resets the timer rather than stacking messages).
-  function showToast(message) {
+  // `ok` = good news, so not in the warning color.
+  function showToast(message, ok) {
     var el = document.getElementById('board-toast');
+    el.classList.toggle('ok', !!ok);
     el.textContent = message;
     el.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
@@ -1699,9 +1702,102 @@
   // open*Drawer call wipes and rebuilds #board-drawer-body/-foot rather than
   // there being separate drawer instances.
   var drawer = document.getElementById('board-drawer');
-  document.getElementById('board-drawer-close').onclick = closeDrawer;
+  document.getElementById('board-drawer-close').onclick = function () {
+    if (formUnsaved()) saveForm(openForm, true, true);
+    else closeDrawer();
+  };
   function openDrawer() { drawer.classList.add('open'); }
-  function closeDrawer() { drawer.classList.remove('open'); setMoneyDraft(null); }
+  function closeDrawer() { drawer.classList.remove('open'); openForm = null; setMoneyDraft(null); }
+
+  /* ---- autosave ---- */
+  // The editable form in the drawer saves itself when you click anywhere outside
+  // it, close it with the x, or leave the page. Only Cancel drops changes.
+  //   item          the saved task or project (id null = not created yet)
+  //   read()        { values } to save, or { error, field } if something's wrong
+  //   send(values)  saves them -> Promise of { saved, ok }
+  //   linksUnsaved()  whether the relationship lists have changes (tasks only)
+  //   reopen(saved) shows something just created as an existing item
+  //   refresh()     redoes the live checks
+  //   errorBox      where errors go
+  var openForm = null;
+  // The values that differ from what's saved, or null if none do.
+  function changedValues(values, item) {
+    var changed = null;
+    Object.keys(values).forEach(function (k) {
+      var now = values[k], was = item[k];
+      var same = typeof now === 'number' ? parseFloat(was || 0) === now : (now || null) === (was || null);
+      if (!same) { changed = changed || {}; changed[k] = now; }
+    });
+    return changed;
+  }
+  function formUnsaved() {
+    if (!openForm || openForm.saving) return false;
+    var r = openForm.read();
+    if (!openForm.item.id) return !!r.name; // a new one counts once it has a name
+    return !!(r.error || changedValues(r.values, openForm.item) || (openForm.linksUnsaved && openForm.linksUnsaved()));
+  }
+  // Starts saving a form; returns false if what's typed can't be saved. `auto` =
+  // the Save button wasn't used, so a toast says what happened.
+  function saveForm(form, closeAfter, auto) {
+    var isNew = !form.item.id, r = form.read(), draft = moneyDraft;
+    if (isNew && form.saving) return true; // don't create it twice
+    if (r.error) {
+      form.errorBox.textContent = r.error;
+      r.field.focus();
+      if (auto) showToast('Not saved yet. ' + r.error + ' Or press Cancel to drop your changes.');
+      return false;
+    }
+    form.errorBox.textContent = '';
+    form.saving = true;
+    var values = isNew ? r.values : changedValues(r.values, form.item);
+    rowSaves = rowSaves.then(function () { return form.send(values); }).then(whenReleased).then(function (result) {
+      form.saving = false;
+      if (moneyDraft === draft) moneyDraft = null; // it's saved now
+      computeRange();
+      if (openForm === form && result.ok) {
+        if (closeAfter) closeDrawer();
+        else if (isNew) form.reopen(result.saved);
+      }
+      render();
+      if (openForm) openForm.refresh();
+      if (auto && result.ok) showToast('Saved “' + result.saved.name + '”', true);
+    }).catch(function (err) {
+      form.saving = false;
+      if (openForm === form) form.errorBox.textContent = err.message;
+      if (auto || openForm !== form) showToast('Couldn\'t save “' + r.name + '”: ' + err.message);
+    });
+    return true;
+  }
+  // On the click rather than the press, and before whatever was clicked reacts
+  // to it, since that may replace the form. If the form can't be saved, the click
+  // is dropped so that nothing typed is lost.
+  document.addEventListener('click', function (e) {
+    if (drawer.contains(e.target) || (popup && popup.contains(e.target))) return;
+    if (formUnsaved() && !saveForm(openForm, false, true)) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+  window.addEventListener('beforeunload', function (e) {
+    if (popup && popup.leave) popup.leave();
+    if (!formUnsaved()) return;
+    // Relationships are saved after the task itself, which closing could cut
+    // short, so the browser asks first.
+    var ask = openForm.linksUnsaved && openForm.linksUnsaved();
+    if (!saveForm(openForm, false, true) || ask) e.preventDefault();
+  });
+
+  // Redrawing the board between a mouse press and its release would swallow the
+  // click, so redraws after a save wait for the release. Passes `value` along.
+  var pressed = false;
+  document.addEventListener('pointerdown', function () { pressed = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(function (type) {
+    document.addEventListener(type, function () { pressed = false; }, true);
+  });
+  function whenReleased(value) {
+    if (!pressed) return Promise.resolve(value);
+    return new Promise(function (resolve) {
+      document.addEventListener('pointerup', function () { setTimeout(function () { resolve(value); }, 30); }, { capture: true, once: true });
+      setTimeout(function () { resolve(value); }, 500); // scroll bars don't always report the release
+    });
+  }
   // If the form for `key` is open, puts values that were just saved elsewhere
   // (by a warning's popup) into its fields, so saving the form doesn't undo them.
   function syncOpenForm(key, values) {
@@ -1837,14 +1933,15 @@
   // calculated from subtasks for a summary task — see taskRange/
   // taskStatusRollup), funding with a live check of the sums, a collapsible
   // "Relationships" section (dependencies, transitions) for
-  // existing tasks, and Save/Delete/Cancel buttons. Save writes the task
+  // existing tasks, and Save/Delete/Cancel buttons. Saving (see saveForm) writes the task
   // itself first, then reconciles both relationship lists against the server
   // in parallel (see saveDependencyChanges/saveTransitionChanges below) and
   // only closes the drawer if both succeeded. Markers are not edited here:
   // they have their own rows and popup (see openMarkerPopup).
   function openTaskDrawer(taskId, projectId, presetParentId) {
     var isNew = !taskId;
-    setMoneyDraft(null); // drops unsaved changes from a form that was already open
+    openForm = null; // a form that was already open has saved itself by now
+    setMoneyDraft(null);
     drawer.dataset.editing = formKey('task', taskId);
     var project = projectById[projectId];
     var defaults = defaultDatesInProject(project);
@@ -2186,51 +2283,65 @@
     }
 
     var saveBtn = document.createElement('button'); saveBtn.className = 'btn'; saveBtn.textContent = 'Save';
-    saveBtn.onclick = function () {
-      errorBox.textContent = '';
-      var budget = parseMoney(document.getElementById('bf-budget').value);
-      if (budget === null) {
-        errorBox.textContent = 'Enter the funding amount as a number, like 25000, $25,000 or 25k.';
-        document.getElementById('bf-budget').focus();
-        return;
-      }
-      var parentVal = document.getElementById('bf-parent').value;
-      var assigneeVal = document.getElementById('bf-assignee').value;
-      var payload = {
-        project: projectId,
-        name: document.getElementById('bf-name').value || 'Untitled task',
-        parent: parentVal ? parseInt(parentVal, 10) : null,
-        assignee: assigneeVal ? parseInt(assigneeVal, 10) : null,
-        budget: budget,
-        funding_type: fundingType(),
-      };
-      if (!hasKids) {
-        var startEl = document.getElementById('bf-start');
-        var endEl = document.getElementById('bf-end');
-        var startDate = parseDate(startEl.value);
-        var endDate = parseDate(endEl.value);
-        payload.start_date = startEl.value;
-        payload.duration = Math.max(dayDiff(startDate, endDate), 0);
-        payload.status = document.getElementById('bf-status').value;
-      }
-
-      var savePromise = isNew ? Api.createTask(payload) : Api.updateTask(t.id, payload);
-      savePromise.then(function (saved) {
-        moneyDraft = null; // it's saved now
-        if (isNew) { tasks.push(saved); } else { Object.assign(t, saved); }
-        rebuildIndexes();
-        return Promise.all([saveDependencyChanges(saved.id), saveTransitionChanges(saved.id)]);
-      }).then(function (results) {
-        computeRange();
-        render();
-        if (results[0] && results[1]) { closeDrawer(); }
-        // else: leave the drawer open as-is — the failing save already unchecked/reverted
-        // the rejected item and wrote an inline error under its own list.
-      }).catch(function (err) {
-        errorBox.textContent = err.message;
-      });
-    };
+    saveBtn.onclick = function () { saveForm(form, true); };
     foot.appendChild(saveBtn);
+
+    var form = openForm = {
+      item: t,
+      errorBox: errorBox,
+      refresh: refreshMoneyCheck,
+      reopen: function (saved) { openTaskDrawer(saved.id, projectId); },
+      read: function () {
+        var name = document.getElementById('bf-name').value.trim();
+        var amountEl = document.getElementById('bf-budget'), budget = parseMoney(amountEl.value);
+        if (budget === null) return { name: name, error: 'Enter the funding amount as a number, like 25000, $25,000 or 25k.', field: amountEl };
+        var parentVal = document.getElementById('bf-parent').value;
+        var assigneeVal = document.getElementById('bf-assignee').value;
+        var values = {
+          project: projectId,
+          name: name || t.name || 'Untitled task',
+          parent: parentVal ? parseInt(parentVal, 10) : null,
+          assignee: assigneeVal ? parseInt(assigneeVal, 10) : null,
+          budget: budget,
+        };
+        // With no amount of its own, the buttons show its subtasks' type instead.
+        if (budget || !hasKids) values.funding_type = fundingType();
+        if (!hasKids) {
+          var startEl = document.getElementById('bf-start'), endEl = document.getElementById('bf-end');
+          if (!startEl.value || !endEl.value) return { name: name, error: 'Enter both a start and an end date.', field: startEl.value ? endEl : startEl };
+          if (endEl.value < startEl.value) return { name: name, error: 'The end date can\'t be before the start date.', field: endEl };
+          values.start_date = startEl.value;
+          values.duration = dayDiff(parseDate(startEl.value), parseDate(endEl.value));
+          values.status = document.getElementById('bf-status').value;
+        }
+        return { name: name || t.name, values: values };
+      },
+      linksUnsaved: function () {
+        var deps = dependsOnIndex[t.id] || [], trans = transitionsFromIndex[t.id] || [];
+        return pendingDeps.length !== deps.length || pendingDeps.some(function (id) { return deps.indexOf(id) === -1; }) ||
+          pendingTransitions.length !== trans.length || pendingTransitions.some(function (pt) {
+            return !trans.some(function (tr) { return tr.id === pt.id && tr.to_task === pt.toTask && tr.on_date === pt.onDate; });
+          });
+      },
+      // The task first, then its relationships. `ok` is false if one of those
+      // was refused: it's been put back, with the reason under its list.
+      send: function (values) {
+        var saving = isNew ? Api.createTask(values) : (values ? Api.updateTask(t.id, values) : Promise.resolve(t));
+        return saving.then(function (saved) {
+          if (isNew) tasks.push(saved); else Object.assign(t, saved);
+          rebuildIndexes();
+          return Promise.all([saveDependencyChanges(saved.id), saveTransitionChanges(saved.id)]).then(function (oks) {
+            return { saved: saved, ok: oks[0] && oks[1] };
+          });
+        });
+      },
+    };
+    // The form may have been replaced by the time a relationship is refused.
+    function linkError(box, message, redraw) {
+      if (openForm !== form) { showToast('“' + t.name + '”: ' + message); return; }
+      if (redraw) redraw();
+      box.textContent = message;
+    }
 
     // Reconciles the drawer's pending "Depends on" list (pendingDeps, an
     // array of predecessor task ids) against the server: diffs it against
@@ -2257,8 +2368,7 @@
             .catch(function (err) {
               allOk = false;
               pendingDeps = pendingDeps.filter(function (x) { return x !== predId; });
-              renderDepUI();
-              depErrorBox.textContent = 'Could not link: ' + err.message;
+              linkError(depErrorBox, 'Could not link: ' + err.message, renderDepUI);
             })
         );
       });
@@ -2270,7 +2380,7 @@
             links = links.filter(function (l) { return l.id !== link.id; });
           }).catch(function (err) {
             allOk = false;
-            depErrorBox.textContent = 'Could not remove link: ' + err.message;
+            linkError(depErrorBox, 'Could not remove link: ' + err.message);
           })
         );
       });
@@ -2299,12 +2409,11 @@
       toCreate.forEach(function (pt) {
         ops.push(
           Api.createTransition({ project: projectId, from_task: taskId, to_task: pt.toTask, on_date: pt.onDate })
-            .then(function (tr) { transitions.push(tr); })
+            .then(function (tr) { transitions.push(tr); pt.id = tr.id; }) // the form may stay open
             .catch(function (err) {
               allOk = false;
               pendingTransitions = pendingTransitions.filter(function (x) { return x !== pt; });
-              renderTransUI();
-              transErrorBox.textContent = 'Could not add transition: ' + err.message;
+              linkError(transErrorBox, 'Could not add transition: ' + err.message, renderTransUI);
             })
         );
       });
@@ -2317,7 +2426,7 @@
             })
             .catch(function (err) {
               allOk = false;
-              transErrorBox.textContent = 'Could not update transition: ' + err.message;
+              linkError(transErrorBox, 'Could not update transition: ' + err.message);
             })
         );
       });
@@ -2327,7 +2436,7 @@
             transitions = transitions.filter(function (tr) { return tr.id !== id; });
           }).catch(function (err) {
             allOk = false;
-            transErrorBox.textContent = 'Could not remove transition: ' + err.message;
+            linkError(transErrorBox, 'Could not remove transition: ' + err.message);
           })
         );
       });
@@ -2366,7 +2475,8 @@
   /* ============ quick popup ============ */
   // Small form that floats beside whatever was clicked. Used to add something
   // under a task (openAddPopup) and to edit a marker (openMarkerPopup). Only
-  // one is open at a time; Escape or a click elsewhere closes it.
+  // one is open at a time; Escape or a click elsewhere closes it. Clicking
+  // elsewhere also saves what was entered; Escape drops it.
   var popup = null;
   function closePopup() {
     if (!popup) return;
@@ -2376,11 +2486,16 @@
     document.removeEventListener('mousedown', onPopupOutsideClick, true);
     if (closing.onClosed) closing.onClosed();
   }
-  function onPopupOutsideClick(e) { if (popup && !popup.contains(e.target)) closePopup(); }
+  function onPopupOutsideClick(e) {
+    if (!popup || popup.contains(e.target)) return;
+    if (popup.leave) popup.leave();
+    closePopup();
+  }
 
   // opts: title, name, types ([value, label, symbol, color] list), type,
   // date (null = no date field), hint(type) (null = none), submitLabel,
-  // nameRequired, onSubmit(values) -> Promise, extras [{label, danger,
+  // nameRequired, onSubmit(values) -> Promise, unsaved(values) = whether
+  // there's something to save when it's clicked away, extras [{label, danger,
   // onClick(values) -> Promise or nothing}].
   // `at` is the clicked element's bounding rect, taken before any re-render.
   function openPopup(at, opts) {
@@ -2455,6 +2570,17 @@
       run(opts.onSubmit);
     };
     form.onkeydown = function (e) { if (e.key === 'Escape' && !e.isComposing) closePopup(); };
+    // Saves without the button. The popup is on its way out, so toasts report it.
+    form.leave = function () {
+      var v = values();
+      if (form.dataset.busy || !opts.unsaved(v)) return;
+      if (!form.checkValidity()) { showToast('Not saved: “' + v.name + '” needs a full date.'); return; }
+      form.dataset.busy = '1';
+      opts.onSubmit(v).then(function () { showToast('Saved “' + v.name + '”', true); }, function (err) {
+        delete form.dataset.busy;
+        showToast('Couldn\'t save “' + v.name + '”: ' + err.message);
+      });
+    };
 
     placePopup(form, at);
     nameInput.focus();
@@ -2618,6 +2744,7 @@
       type: 'task',
       nameRequired: true,
       submitLabel: 'Add',
+      unsaved: function (v) { return !!v.name; },
       hint: function (type) {
         return (type === 'task'
           ? fmtShort(dates.start) + ' → ' + fmtShort(addDays(dates.start, dates.duration))
@@ -2629,7 +2756,7 @@
               .then(function (task) { tasks.push(task); focusedTaskId = task.id; return '[data-task-id="' + task.id + '"]'; })
           : Api.createMarker({ project: project.id, task: parentId, marker_type: v.type, on_date: fmtDate(dates.markerDate), description: v.name })
               .then(function (m) { markers.push(m); focusedMarkerId = m.id; return '[data-marker-id="' + m.id + '"]'; });
-        return create.then(function (selector) {
+        return create.then(whenReleased).then(function (selector) {
           // A task's markers show without expanding it; a project's rows don't.
           if (!parent || v.type === 'task') { state.expanded[parent ? parent.id : 'p' + project.id] = true; state.collapseLevel = null; }
           rebuildIndexes();
@@ -2674,9 +2801,14 @@
       type: m.marker_type,
       date: m.on_date,
       submitLabel: 'Save',
+      unsaved: function (v) { return v.type !== m.marker_type || v.date !== m.on_date || v.name !== (m.description || ''); },
       onSubmit: function (v) {
-        return Api.updateMarker(m.id, { marker_type: v.type, on_date: v.date, description: v.name })
-          .then(function (saved) { Object.assign(m, saved); refresh(); });
+        // Set straight away, in case the same marker is opened again before it's saved.
+        var values = { marker_type: v.type, on_date: v.date, description: v.name };
+        var before = { marker_type: m.marker_type, on_date: m.on_date, description: m.description };
+        Object.assign(m, values);
+        return Api.updateMarker(m.id, values).then(whenReleased)
+          .then(function (saved) { Object.assign(m, saved); refresh(); }, function (err) { Object.assign(m, before); throw err; });
       },
       extras: [{ label: 'Delete', danger: true, onClick: function () {
         return Api.deleteMarker(m.id).then(function () {
@@ -2699,6 +2831,7 @@
       projects.unshift(saved); // the API lists newest first; match it so the row doesn't move on reload
       canEdit[saved.id] = true; // you own what you create
       rebuildIndexes();
+      return saved;
     });
   }
 
@@ -2706,7 +2839,8 @@
   // = create).
   function openProjectDrawer(projectId) {
     var isNew = !projectId;
-    setMoneyDraft(null); // drops unsaved changes from a form that was already open
+    openForm = null; // a form that was already open has saved itself by now
+    setMoneyDraft(null);
     drawer.dataset.editing = formKey('project', projectId);
     var p = isNew
       ? Object.assign({ id: null, name: '', color: nextProjectColor(), status: 'active', own_budget: 0, funding_type: 'allocated' }, newProjectDates())
@@ -2803,37 +2937,44 @@
     var foot = document.getElementById('board-drawer-foot');
     foot.innerHTML = '';
     var saveBtn = document.createElement('button'); saveBtn.className = 'btn'; saveBtn.textContent = 'Save';
-    saveBtn.onclick = function () {
-      var amount = parseMoney(document.getElementById('bf-budget').value);
-      // validity.badInput: a half-typed date reads as blank, but isn't
-      var dateError = startInput.validity.badInput || endInput.validity.badInput || !startInput.value !== !endInput.value
-        ? 'Enter both a start and an end date, or leave both blank.'
-        : (endInput.value < startInput.value ? 'The end date can\'t be before the start date.' : '');
-      if (dateError || amount === null) {
-        errorBox.textContent = dateError || 'Enter the funding amount as a number, like 25000, $25,000 or 25k.';
-        (dateError ? startInput : document.getElementById('bf-budget')).focus();
-        return;
-      }
-      var payload = {
-        name: document.getElementById('bf-pname').value || 'Untitled project',
-        status: document.getElementById('bf-pstatus').value,
-        color: chosen,
-        start_date: startInput.value || null,
-        end_date: endInput.value || null,
-        own_budget: amount,
-        funding_type: fundingType(),
-      };
-      var savePromise = isNew ? createProject(payload) : Api.updateProject(p.id, payload).then(function (saved) {
-        Object.assign(p, saved);
-        rebuildIndexes();
-      });
-      savePromise.then(function () {
-        computeRange();
-        closeDrawer();
-        render();
-      }).catch(function (err) { errorBox.textContent = err.message; });
-    };
+    saveBtn.onclick = function () { saveForm(openForm, true); };
     foot.appendChild(saveBtn);
+
+    openForm = {
+      item: p,
+      errorBox: errorBox,
+      refresh: function () { refreshDateCheck(); refreshMoneyCheck(); },
+      reopen: function (saved) { openProjectDrawer(saved.id); },
+      read: function () {
+        var name = document.getElementById('bf-pname').value.trim();
+        var amountEl = document.getElementById('bf-budget'), amount = parseMoney(amountEl.value);
+        // validity.badInput: a half-typed date reads as blank, but isn't
+        var dateError = startInput.validity.badInput || endInput.validity.badInput || !startInput.value !== !endInput.value
+          ? 'Enter both a start and an end date, or leave both blank.'
+          : (endInput.value < startInput.value ? 'The end date can\'t be before the start date.' : '');
+        if (dateError) return { name: name, error: dateError, field: startInput };
+        if (amount === null) return { name: name, error: 'Enter the funding amount as a number, like 25000, $25,000 or 25k.', field: amountEl };
+        var values = {
+          name: name || p.name || 'Untitled project',
+          status: document.getElementById('bf-pstatus').value,
+          color: chosen,
+          start_date: startInput.value || null,
+          end_date: endInput.value || null,
+          own_budget: amount,
+        };
+        // With no amount of its own, the buttons show its tasks' type instead.
+        if (amount || !hasTasks) values.funding_type = fundingType();
+        return { name: name || p.name, values: values };
+      },
+      send: function (values) {
+        if (isNew) return createProject(values).then(function (saved) { return { saved: saved, ok: true }; });
+        return (values ? Api.updateProject(p.id, values) : Promise.resolve(p)).then(function (saved) {
+          Object.assign(p, saved);
+          rebuildIndexes();
+          return { saved: saved, ok: true };
+        });
+      },
+    };
 
     if (!isNew) {
       var delBtn = document.createElement('button'); delBtn.className = 'btn danger'; delBtn.textContent = 'Delete project';
