@@ -27,6 +27,7 @@ class ProjectBoardSerializer(serializers.ModelSerializer):
             "own_budget",
             "funding_type",
             "color",
+            "section",
         ]
         # owner defaults to the requesting user on create (see ProjectViewSet
         # .perform_create), so it must not be required from the client.

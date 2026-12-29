@@ -111,10 +111,10 @@ class ProjectOrderTests(TestCase):
         )
         self.client.login(username="owner", password="pass12345")
 
-    def reorder(self, ids):
+    def reorder(self, ids, **more):
         return self.client.post(
             reverse("projects:board_reorder"),
-            data={"projects": ids},
+            data={"projects": ids, **more},
             content_type="application/json",
         ).status_code
 
@@ -140,6 +140,40 @@ class ProjectOrderTests(TestCase):
         self.assertEqual(self.reorder("nonsense"), 400)
         self.assertEqual(self.reorder(None), 400)
         self.assertEqual(self.names(), "CBA")
+
+    def test_moving_to_another_section(self):
+        ids = [self.a.pk, self.b.pk]
+        self.assertEqual(self.reorder(ids, sections={self.a.pk: "program"}), 200)
+        self.assertEqual(self.reorder(ids), 200)  # leaves sections alone
+        self.assertEqual(self.reorder(ids, sections={self.b.pk: "nonsense"}), 400)
+        self.assertEqual(self.reorder(ids, sections=["nonsense"]), 400)
+        self.a.refresh_from_db()
+        self.b.refresh_from_db()
+        self.assertEqual((self.a.section, self.b.section), ("program", ""))
+
+    def test_section_via_api_and_export(self):
+        url = f"/api/projects/{self.a.pk}/"
+
+        def patch(value):
+            return self.client.patch(
+                url, data={"section": value}, content_type="application/json"
+            ).status_code
+
+        self.assertEqual(patch("transitions"), 200)
+        self.assertEqual(patch("nonsense"), 400)
+        exported = self.client.get(reverse("projects:portfolio_export_json")).json()
+        self.assertEqual(patch(""), 200)
+        for expected in ("transitions", "transitions"):
+            response = self.client.post(
+                reverse("projects:board_import"),
+                data=exported,
+                content_type="application/json",
+            )
+            self.assertEqual(response.status_code, 200)
+            self.a.refresh_from_db()
+            self.assertEqual(self.a.section, expected)
+            for project in exported["projects"]:  # as in older files
+                project.pop("section", None)
 
     def test_order_survives_export_and_import(self):
         self.reorder([self.b.pk, self.a.pk, self.c.pk])

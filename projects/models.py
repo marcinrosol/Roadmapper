@@ -37,6 +37,14 @@ class Project(models.Model):
         UNFUNDED = "unfunded", "Unfunded"
         LEVERAGED = "leveraged", "Leveraged"
 
+    class Section(models.TextChoices):
+        """Which part of the roadmap a project is in, from top to bottom (the
+        same order as SECTIONS in board.js). Blank = not placed yet."""
+
+        TRANSITIONS = "transitions", "Transitions"
+        PROGRAM = "program", "Program"
+        LEVERAGED_TECHNOLOGY = "leveraged_technology", "Leveraged Technology"
+
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     owner = models.ForeignKey(
@@ -69,7 +77,10 @@ class Project(models.Model):
         default=FundingType.ALLOCATED,
         help_text="Whether the project's own funding is obligated, allocated, unfunded or leveraged.",
     )
-    # Position on the board, set by dragging. New projects keep 0, which puts
+    section = models.CharField(
+        max_length=30, choices=Section.choices, default="", blank=True
+    )
+    # Position within its section, set by dragging. New projects keep 0, which puts
     # them at the top, newest first. Shared by everyone who can see the project.
     sort_order = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)

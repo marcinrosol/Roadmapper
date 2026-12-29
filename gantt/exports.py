@@ -119,6 +119,7 @@ def build_project_export(project):
         "own_budget": str(project.own_budget),
         "funding_type": project.funding_type,
         "color": project.color,
+        "section": project.section,
         "sort_order": project.sort_order,
         "tasks": [
             {
@@ -231,6 +232,12 @@ def _import_one_project(user, pdata):
         project.status if project.pk else Project.Status.ACTIVE
     )
     project.color = pdata.get("color") or project.color or "#3C6E9E"
+    if "section" in pdata:
+        project.section = pdata["section"] or ""
+        if project.section not in ["", *Project.Section.values]:
+            raise ValueError(
+                f"Project '{project.name}': unknown section '{project.section}'."
+            )
     if isinstance(pdata.get("sort_order"), int):
         project.sort_order = max(pdata["sort_order"], 0)
     # Absent in files exported before projects had their own dates and funding,

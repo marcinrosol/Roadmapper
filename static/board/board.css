@@ -158,6 +158,27 @@
 .board-row-label:hover { background: var(--paper-alt); }
 .board-row-label.project { font-weight: 600; }
 .board-row-label.focused { background: var(--paper-alt); box-shadow: inset 3px 0 0 var(--ink); }
+/* The roadmap's sections: a colored strip with a sideways name at the right edge
+   of the list, right beside the bars. Turned with a transform because the PNG
+   snapshot can't draw vertical text. */
+.board-app.has-sections { --list-w: 504px; --section-w: 44px; }
+.board-label-inner > .board-row-label, .board-label-inner > .board-add-project-row { right: var(--section-w, 0px); }
+.board-section {
+  position: absolute; right: 0; width: var(--section-w); box-sizing: border-box; display: flex; flex-direction: column; justify-content: center;
+  border-bottom: 2px solid var(--panel); color: #fff; pointer-events: none; user-select: none;
+}
+.board-section .stick { position: sticky; top: 0; bottom: 0; flex-shrink: 0; } /* the name stays in view while part of the section is */
+.board-section .text {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-90deg);
+  text-align: center; font-size: 11.5px; font-weight: 600; line-height: 1.2;
+}
+.board-section.target { box-shadow: inset 0 0 0 3px #2563eb, inset 0 0 0 5px #fff; }
+.board-row-label.section-end, .board-row-bg.section-end { border-bottom-color: var(--ink-faint); }
+.board-row-label.spacer { cursor: default; user-select: none; font-size: 12px; color: var(--ink-soft); }
+.board-row-label.spacer:not(.section-end) { border-bottom-color: transparent; }
+.board-row-label.spacer:hover { background: none; }
+.board-row-bg.spacer:not(.section-end) { border-bottom-color: transparent; }
+
 /* Dragging a project to another place in the list (see startProjectDrag) */
 .board-row-label.movable { user-select: none; }
 .board-row-label .grip {
