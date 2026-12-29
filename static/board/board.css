@@ -51,6 +51,12 @@
 .board-crumbs .current { color: var(--ink); font-weight: 600; }
 .board-spacer { flex: 1; }
 
+/* The copy made by "Export HTML", which can't save anything */
+.board-app.view-only .board-edit-only { display: none !important; }
+.board-details { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 10px 14px; font-size: 13px; line-height: 1.45; }
+.board-details dt { color: var(--ink-soft); }
+.board-details dd { margin: 0; color: var(--ink); overflow-wrap: anywhere; white-space: pre-line; }
+
 /* ---------- Filter bar ---------- */
 .board-filterbar { display: flex; align-items: center; gap: 10px; padding: 9px 20px;
   border-bottom: 1px solid var(--line); background: var(--panel); flex-shrink: 0; flex-wrap: wrap; }

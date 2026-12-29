@@ -557,6 +557,10 @@
 
   var STATUS_LABEL = { on_track: 'On track', at_risk: 'At risk', complete: 'Complete' };
 
+  // Set in the file made by "Export HTML": there's no server to load from or save
+  // to, and nobody can edit anything (canEdit is empty).
+  var viewOnly = !!window.BOARD_VIEW_ONLY;
+
   /* ============ state ============ */
   // All UI state that isn't derived from the server data lives here: which
   // view is open, which rows are expanded, active search/filter, zoom, etc.
@@ -570,7 +574,7 @@
     statusFilter: 'all',
     showCritical: false,
     pxPerDay: 22,
-    zoomFit: false, // zoomed all the way out: keeps everything in view as sizes and dates change
+    zoomFit: viewOnly, // zoomed all the way out: keeps everything in view as sizes and dates change
     markerSort: 'date',
     collapseLevel: 0,
   };
@@ -582,6 +586,7 @@
   function clickProject(projectId) {
     if (state.view !== projectId) enterProject(projectId);
     else if (canEdit[projectId]) openProjectDrawer(projectId);
+    else openProjectDetails(projectById[projectId]);
   }
   function enterProject(projectId) {
     state.view = projectId;
@@ -928,16 +933,18 @@
       addBtn.style.display = '';
       addBtn.onclick = function () { openProjectDrawer(null); };
       editBtn.style.display = 'none';
-      history.replaceState(null, '', location.pathname);
+      if (!viewOnly) history.replaceState(null, '', location.pathname); // not allowed for a file on disk
     } else {
       var p = projectById[state.view];
       if (!p) { state.view = 'portfolio'; return renderCrumbsAndAdd(); }
       crumbs.innerHTML = '';
-      var back = document.createElement('button');
-      back.textContent = 'All Projects';
-      back.onclick = function () { state.view = 'portfolio'; render(); };
-      crumbs.appendChild(back);
-      var sep = document.createElement('span'); sep.textContent = '/'; crumbs.appendChild(sep);
+      if (!viewOnly || !window.BOARD_INITIAL_PROJECT_ID) { // else the file has only this project
+        var back = document.createElement('button');
+        back.textContent = 'All Projects';
+        back.onclick = function () { state.view = 'portfolio'; render(); };
+        crumbs.appendChild(back);
+        var sep = document.createElement('span'); sep.textContent = '/'; crumbs.appendChild(sep);
+      }
       var cur = document.createElement('span'); cur.className = 'current'; cur.textContent = p.name;
       crumbs.appendChild(cur);
       addBtn.textContent = '+ Add Task';
@@ -945,7 +952,7 @@
       addBtn.onclick = function () { openTaskDrawer(null, p.id); };
       editBtn.style.display = canEdit[p.id] ? '' : 'none';
       editBtn.onclick = function () { openProjectDrawer(p.id); };
-      history.replaceState(null, '', location.pathname + '?project=' + p.id);
+      if (!viewOnly) history.replaceState(null, '', location.pathname + '?project=' + p.id);
     }
   }
 
@@ -977,15 +984,7 @@
     critBtn.title = state.view === 'portfolio' ? 'Open a project to see its critical path' : 'Highlight the chain of tasks driving this project\'s finish date';
     critBtn.onclick = function () { state.showCritical = !state.showCritical; render(); };
 
-    var exportLink = document.getElementById('board-export-csv');
-    var exportJsonLink = document.getElementById('board-export-json');
-    if (state.view === 'portfolio') {
-      exportLink.href = window.BOARD_EXPORT_PORTFOLIO_CSV_URL;
-      exportJsonLink.href = window.BOARD_EXPORT_PORTFOLIO_JSON_URL;
-    } else {
-      exportLink.href = window.BOARD_EXPORT_PROJECT_CSV_TEMPLATE.replace('/0/', '/' + state.view + '/');
-      exportJsonLink.href = window.BOARD_EXPORT_PROJECT_JSON_TEMPLATE.replace('/0/', '/' + state.view + '/');
-    }
+    if (!viewOnly) bindExportLinks();
 
     var zoomSlider = document.getElementById('board-zoom-slider');
     zoomSlider.min = state.range.fitZoom; // all the way left = everything fits
@@ -996,6 +995,36 @@
     document.getElementById('board-zoom-out').onclick = function () { zoomTo(state.pxPerDay / 1.25); };
 
     document.getElementById('board-snapshot-btn').onclick = takeSnapshot;
+  }
+
+  // Points the export buttons at the current view.
+  function bindExportLinks() {
+    var exportLink = document.getElementById('board-export-csv');
+    var exportJsonLink = document.getElementById('board-export-json');
+    var exportHtmlLink = document.getElementById('board-export-html');
+    if (state.view === 'portfolio') {
+      exportLink.href = window.BOARD_EXPORT_PORTFOLIO_CSV_URL;
+      exportJsonLink.href = window.BOARD_EXPORT_PORTFOLIO_JSON_URL;
+      exportHtmlLink.href = window.BOARD_EXPORT_PORTFOLIO_HTML_URL;
+    } else {
+      exportLink.href = window.BOARD_EXPORT_PROJECT_CSV_TEMPLATE.replace('/0/', '/' + state.view + '/');
+      exportJsonLink.href = window.BOARD_EXPORT_PROJECT_JSON_TEMPLATE.replace('/0/', '/' + state.view + '/');
+      exportHtmlLink.href = window.BOARD_EXPORT_PROJECT_HTML_TEMPLATE.replace('/0/', '/' + state.view + '/');
+    }
+    [exportLink, exportJsonLink, exportHtmlLink].forEach(function (link) {
+      link.onclick = function (e) {
+        e.preventDefault();
+        exportWhenSaved(link.href);
+      };
+    });
+  }
+  // Clicking an export can itself save an open form, so this waits for that to
+  // finish; the file would otherwise miss the latest changes.
+  function exportWhenSaved(url) {
+    setTimeout(function () {
+      if (savesRunning > 0) exportWhenSaved(url);
+      else location.href = url;
+    }, 50);
   }
 
   // Changes the horizontal zoom (pixels per day), between everything fitting
@@ -1029,7 +1058,7 @@
   function renderStats() {
     var el = document.getElementById('board-stat-strip');
     var filtering = activeFilter();
-    var over = fundingWarnings(state.view === 'portfolio' ? null : state.view);
+    var over = viewOnly ? [] : fundingWarnings(state.view === 'portfolio' ? null : state.view);
     if (state.view === 'portfolio') {
       var leafAll = tasks.filter(function (t) { return isLeaf(t.id); });
       var atRisk = leafAll.filter(function (t) { return t.status === 'at_risk'; }).length;
@@ -1227,10 +1256,10 @@
         row.appendChild(sw);
         var nm = document.createElement('span'); nm.className = 'name'; nm.textContent = nm.title = r.project.name;
         row.appendChild(nm);
-        var overInProject = fundingWarnings(r.project.id);
+        var overInProject = viewOnly ? [] : fundingWarnings(r.project.id); // warnings are for whoever can fix them
         if (overInProject.length) row.appendChild(overBadge('⚠', 'Tasks add up to more than the funding of: ' + overInProject.map(function (w) { return w.name; }).join(', ') + '. Click to roll up.', function (at) { openRollUpPopup(overInProject, at); }));
         var stretched = stretchedDates(projectOwnDates(r.project), r.project.id);
-        if (stretched) row.appendChild(overBadge('⚠ dates', 'Tasks run outside this project\'s dates. Click to stretch them to fit.', function (at) { openStretchPopup(r.project, stretched, at); }));
+        if (stretched && !viewOnly) row.appendChild(overBadge('⚠ dates', 'Tasks run outside this project\'s dates. Click to stretch them to fit.', function (at) { openStretchPopup(r.project, stretched, at); }));
         var bd = document.createElement('span'); bd.className = 'badge'; bd.textContent = fmtBudgetM(projectBudget(r.project.id));
         row.appendChild(bd);
         if (canEdit[r.project.id]) {
@@ -1276,7 +1305,7 @@
         var nm2 = document.createElement('span'); nm2.className = 'name task'; nm2.textContent = nm2.title = r.task.name;
         row.appendChild(nm2);
         var over = moneyOver(r.task.id);
-        if (over > 0) row.appendChild(overBadge('⚠', 'Subtasks add up to ' + fmtBudget(over) + ' more than this task\'s funding of ' + fmtBudget(ownFunding('task', r.task.id).amount) + '. Click to roll up.', function (at) { openRollUpPopup([taskWarning(r.task)], at); }));
+        if (over > 0 && !viewOnly) row.appendChild(overBadge('⚠', 'Subtasks add up to ' + fmtBudget(over) + ' more than this task\'s funding of ' + fmtBudget(ownFunding('task', r.task.id).amount) + '. Click to roll up.', function (at) { openRollUpPopup([taskWarning(r.task)], at); }));
         row.appendChild(moneyFields(r.task, r.hasChildren, canEdit[r.project.id]));
         if (canEdit[r.project.id]) {
           row.appendChild(addButton(r.task.name, function (at) { openAddPopup(r.task, r.project, at); }));
@@ -1285,7 +1314,7 @@
       }
       inner.appendChild(row);
     });
-    if (state.view === 'portfolio') {
+    if (state.view === 'portfolio' && !viewOnly) {
       var addRow = document.createElement('div');
       addRow.className = 'board-add-project-row';
       addRow.style.top = (rows.length * ROW_H) + 'px'; addRow.style.height = ROW_H + 'px';
@@ -1421,7 +1450,7 @@
   // same value to scroll together; the portfolio view has one extra row for
   // the quick "Add project" control.
   function contentHeight(rows) {
-    return (rows.length + (state.view === 'portfolio' ? 1 : 0)) * ROW_H;
+    return (rows.length + (state.view === 'portfolio' && !viewOnly ? 1 : 0)) * ROW_H;
   }
 
   // Quick-add row under the project list: a button that turns into a name
@@ -1738,6 +1767,69 @@
   function openDrawer() { drawer.classList.add('open'); }
   function closeDrawer() { drawer.classList.remove('open'); openForm = null; setMoneyDraft(null); }
 
+  /* ---- details, for those who can't edit ---- */
+  // Shows [label, text] pairs in the drawer, leaving out the empty ones.
+  function openDetails(title, pairs) {
+    openForm = null;
+    setMoneyDraft(null);
+    drawer.dataset.editing = '';
+    document.getElementById('board-drawer-title').textContent = title;
+    var list = document.createElement('dl'); list.className = 'board-details';
+    pairs.forEach(function (pair) {
+      if (!pair[1]) return;
+      var dt = document.createElement('dt'); dt.textContent = pair[0]; list.appendChild(dt);
+      var dd = document.createElement('dd'); dd.textContent = pair[1]; list.appendChild(dd);
+    });
+    var body = document.getElementById('board-drawer-body');
+    body.innerHTML = '';
+    body.appendChild(list);
+    var foot = document.getElementById('board-drawer-foot');
+    foot.innerHTML = '';
+    var close = document.createElement('button'); close.className = 'btn secondary'; close.textContent = 'Close';
+    close.onclick = closeDrawer;
+    foot.appendChild(close);
+    openDrawer();
+  }
+  // Only the kinds of money there are, one per line.
+  function moneyLines(money) {
+    return Object.keys(FUNDING_LABEL).filter(function (k) { return money[k] > 0; })
+      .map(function (k) { return fmtBudget(money[k]) + ' ' + FUNDING_LABEL[k].toLowerCase(); }).join('\n');
+  }
+  function openTaskDetails(t) {
+    var range = taskRange(t.id), parent = taskById[t.parent];
+    var status = taskStatusRollup(t.id);
+    openDetails(t.name, [
+      ['Project', projectById[t.project].name],
+      ['Part of', parent && parent.name],
+      ['Assignee', t.assignee_name],
+      ['Dates', fmtChange(range.start, range.end)],
+      ['Status', STATUS_LABEL[status] || status],
+      ['Funding', moneyLines(taskMoney(t.id))],
+      ['Depends on', (dependsOnIndex[t.id] || []).map(function (id) { return (taskById[id] || {}).name; }).filter(Boolean).join('\n')],
+      ['Transitions to', (transitionsFromIndex[t.id] || []).filter(function (tr) { return taskById[tr.to_task]; }).map(function (tr) {
+        var to = taskById[tr.to_task];
+        return to.name + (to.project !== t.project ? ' [' + projectById[to.project].name + ']' : '') + ', ' + fmtLong(parseDate(tr.on_date));
+      }).join('\n')],
+    ]);
+  }
+  function openProjectDetails(p) {
+    var dates = projectDates(p), stats = projectStats(p.id);
+    openDetails(p.name, [
+      ['Owner', p.owner_name],
+      ['Dates', dates && fmtChange(dates.start, dates.end)],
+      ['At risk', stats.total ? stats.atrisk + ' of ' + stats.total + ' tasks' : ''],
+      ['Funding', moneyLines(projectMoney(p.id))],
+    ]);
+  }
+  function openMarkerDetails(m) {
+    var label = MARKER_TYPES[m.marker_type].label;
+    openDetails(m.description || label, [
+      ['Type', label],
+      ['Date', fmtLong(parseDate(m.on_date))],
+      [m.task ? 'Task' : 'Project', markerOwner(m).name],
+    ]);
+  }
+
   /* ---- autosave ---- */
   // The editable form in the drawer saves itself when you click anywhere outside
   // it, close it with the x, or leave the page. Only Cancel drops changes.
@@ -1883,7 +1975,7 @@
         : n ? '⚠ ' + n + ' change' + (n === 1 ? '' : 's') + ' couldn\'t be saved'
         : unsaved ? 'Unsaved changes' : 'All changes saved';
       if (text.textContent !== message) text.textContent = message;
-      text.className = 'board-save-status' + (saving ? '' : n ? ' failed' : unsaved ? ' unsaved' : '');
+      text.className = 'board-save-status board-edit-only' + (saving ? '' : n ? ' failed' : unsaved ? ' unsaved' : '');
       text.title = failedSaves.map(function (f) { return f.name; }).join(', ');
       document.getElementById('board-save-all').disabled = saving || !(n || unsaved);
       document.getElementById('board-discard-failed').hidden = saving || !n;
@@ -2142,6 +2234,7 @@
   // they have their own rows and popup (see openMarkerPopup).
   function openTaskDrawer(taskId, projectId, presetParentId) {
     var isNew = !taskId;
+    if (!isNew && !canEdit[projectId]) { openTaskDetails(taskById[taskId]); return; }
     openForm = null; // a form that was already open has saved itself by now
     setMoneyDraft(null);
     drawer.dataset.editing = formKey('task', taskId);
@@ -3024,7 +3117,7 @@
 
   // Popup to rename, retype, re-date or delete a marker.
   function openMarkerPopup(m, at) {
-    if (!canEdit[m.project]) return;
+    if (!canEdit[m.project]) { openMarkerDetails(m); return; }
     function refresh() { rebuildIndexes(); computeRange(); render(); }
     openPopup(at, {
       key: 'marker' + m.id,
@@ -3336,7 +3429,11 @@
   // project (BOARD_INITIAL_PROJECT_ID, set by board.html from the ?project=
   // query param so a deep link / browser refresh lands back where it was —
   // see history.replaceState in renderCrumbsAndAdd), then does the first render.
-  fetch(window.BOARD_DATA_URL).then(function (r) { return r.json(); }).then(function (data) {
+  // The view-only export has the dataset in the page instead.
+  (viewOnly
+    ? Promise.resolve(JSON.parse(document.getElementById('board-data').textContent))
+    : fetch(window.BOARD_DATA_URL).then(function (r) { return r.json(); })
+  ).then(function (data) {
     projects = data.projects;
     tasks = data.tasks;
     links = data.links;

@@ -21,25 +21,7 @@
             event.detail.headers["X-CSRFToken"] = getCookie("csrftoken");
         });
     </script>
-    <style>
-        html, body { height: 100%; }
-        body { font-family: system-ui, sans-serif; margin: 0; background: #f5f6f8; color: #1a1a1a; display: flex; flex-direction: column; }
-        header { background: #202b3c; color: #fff; padding: 0.75rem 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-shrink: 0; }
-        header a { color: #fff; text-decoration: none; font-weight: 600; }
-        header nav a { color: #cfd8e3; margin-left: 1rem; font-weight: 400; }
-        main.default-main { padding: 1.5rem; max-width: 1200px; margin: 0 auto; }
-        main.board-main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-        .card { background: #fff; border-radius: 8px; padding: 1.25rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 1rem; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { text-align: left; padding: 0.5rem; border-bottom: 1px solid #e5e7eb; }
-        .btn { display: inline-block; background: #2563eb; color: #fff; border: none; padding: 0.5rem 1rem; border-radius: 6px; cursor: pointer; text-decoration: none; font-size: 0.9rem; }
-        .btn.secondary { background: #6b7280; }
-        .btn.danger { background: #dc2626; }
-        input, textarea, select { padding: 0.4rem; border: 1px solid #d1d5db; border-radius: 4px; width: 100%; box-sizing: border-box; }
-        label { display: block; margin-bottom: 0.75rem; font-size: 0.9rem; }
-        .messages { list-style: none; padding: 0; }
-        .messages li { background: #fef9c3; padding: 0.5rem 1rem; border-radius: 6px; margin-bottom: 0.5rem; }
-    </style>
+    {% include "core/_base_styles.html" %}
     {% block extra_head %}{% endblock %}
 </head>
 <body>
