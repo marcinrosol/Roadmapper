@@ -125,12 +125,18 @@
     return match ? decodeURIComponent(match[2]) : null;
   }
 
+  var savesRunning = 0; // requests on their way, for the save status
   // Thin JSON fetch wrapper shared by every Api.* call below: attaches the
   // CSRF header, JSON-encodes the body, and normalizes failures into a
   // rejected promise with a human-readable .message (falling back to raw
   // response text if the error body isn't JSON) so callers can show it
   // directly in a drawer's error box.
   function apiRequest(method, url, body) {
+    savesRunning++;
+    updateSaveStatus();
+    return sendRequest(method, url, body).finally(function () { savesRunning--; updateSaveStatus(); });
+  }
+  function sendRequest(method, url, body) {
     return fetch(url, {
       method: method,
       headers: {
@@ -139,6 +145,8 @@
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       keepalive: true, // lets a save finish while the page is being closed
+    }).catch(function () {
+      throw new Error('The server can\'t be reached.');
     }).then(function (response) {
       if (!response.ok) {
         return response.text().then(function (text) {
@@ -1358,9 +1366,13 @@
     rowSaves = rowSaves.then(function () { return Api.updateTask(t.id, change); }).then(whenReleased).then(function (saved) {
       // Only what was changed: another save of this task may be waiting.
       Object.keys(change).forEach(function (k) { t[k] = saved[k]; });
+      dropFailed(formKey('task', t.id), change);
       syncOpenFunding([t.id], change);
       render();
     }, function (err) {
+      keepFailed(formKey('task', t.id), t.name, change, function (values) {
+        return Api.updateTask(t.id, values).then(function (saved) { Object.assign(t, saved); });
+      });
       showToast('Couldn\'t save the funding of “' + t.name + '”: ' + err.message);
       renderLabels(lastRows);
     });
@@ -1433,23 +1445,31 @@
       if (e.key === 'Escape') { input.onblur = null; cancel(); return; }
       if (e.key !== 'Enter') return;
       e.preventDefault();
-      var name = input.value.trim();
-      if (!name || input.disabled) return;
-      input.disabled = true; // prevents a second Enter creating a duplicate
-      createProject(Object.assign({ name: name, status: 'active', color: nextProjectColor() }, newProjectDates())).then(function () {
-        newProjectDraft = null;
-        computeRange();
-        render();
-        var ts = document.getElementById('board-timeline-scroll');
-        ts.scrollTop = 0; // new projects appear at the top of the list
-      }).catch(function (err) {
-        input.disabled = false;
-        input.focus();
-        showToast(err.message);
-      });
+      addDraftProject();
     };
+    input.disabled = addingProject;
     row.appendChild(input);
     if (focusInput) input.focus();
+  }
+  // Creates the project whose name is in the quick-add row, if any.
+  var addingProject = false;
+  function addDraftProject() {
+    var name = (newProjectDraft || '').trim();
+    if (!name || addingProject) return;
+    addingProject = true; // prevents a second Enter creating a duplicate
+    renderLabels(lastRows);
+    createProject(Object.assign({ name: name, status: 'active', color: nextProjectColor() }, newProjectDates())).then(function () {
+      addingProject = false;
+      newProjectDraft = null;
+      computeRange();
+      render();
+      var ts = document.getElementById('board-timeline-scroll');
+      ts.scrollTop = 0; // new projects appear at the top of the list
+    }).catch(function (err) {
+      addingProject = false;
+      renderLabels(lastRows);
+      showToast('Couldn\'t add “' + name + '”: ' + err.message);
+    });
   }
 
   // Renders everything in the main timeline pane for `rows`: per-row
@@ -1712,9 +1732,10 @@
   /* ---- autosave ---- */
   // The editable form in the drawer saves itself when you click anywhere outside
   // it, close it with the x, or leave the page. Only Cancel drops changes.
+  //   key           formKey() of the item
   //   item          the saved task or project (id null = not created yet)
   //   read()        { values } to save, or { error, field } if something's wrong
-  //   send(values)  saves them -> Promise of { saved, ok }
+  //   send(values, skipLinks)  saves them -> Promise of { saved, ok }
   //   linksUnsaved()  whether the relationship lists have changes (tasks only)
   //   reopen(saved) shows something just created as an existing item
   //   refresh()     redoes the live checks
@@ -1753,6 +1774,7 @@
     rowSaves = rowSaves.then(function () { return form.send(values); }).then(whenReleased).then(function (result) {
       form.saving = false;
       if (moneyDraft === draft) moneyDraft = null; // it's saved now
+      if (!isNew) dropFailed(form.key, values, true);
       computeRange();
       if (openForm === form && result.ok) {
         if (closeAfter) closeDrawer();
@@ -1760,10 +1782,13 @@
       }
       render();
       if (openForm) openForm.refresh();
+      updateSaveStatus();
       if (auto && result.ok) showToast('Saved “' + result.saved.name + '”', true);
     }).catch(function (err) {
       form.saving = false;
       if (openForm === form) form.errorBox.textContent = err.message;
+      else keepFailed(isNew ? null : form.key, r.name, values, form.send);
+      updateSaveStatus();
       if (auto || openForm !== form) showToast('Couldn\'t save “' + r.name + '”: ' + err.message);
     });
     return true;
@@ -1777,12 +1802,107 @@
   }, true);
   window.addEventListener('beforeunload', function (e) {
     if (popup && popup.leave) popup.leave();
+    if (failedSaves.length || newProjectDraft) e.preventDefault(); // the browser asks first
     if (!formUnsaved()) return;
     // Relationships are saved after the task itself, which closing could cut
     // short, so the browser asks first.
     var ask = openForm.linksUnsaved && openForm.linksUnsaved();
     if (!saveForm(openForm, false, true) || ask) e.preventDefault();
   });
+
+  /* ---- save status and "Save all changes" ---- */
+  // Changes that couldn't be saved after their form, popup or field was gone:
+  // { key, name, values, send, skipLinks }. Kept until they're saved or discarded.
+  var failedSaves = [];
+  function keepFailed(key, name, values, send) {
+    failedSaves.push({ key: key, name: name, values: values, send: send });
+    updateSaveStatus();
+  }
+  // Something was saved, so older failed values for the same fields are out of
+  // date and mustn't overwrite it. `form` = its relationships were saved too.
+  function dropFailed(key, values, form) {
+    failedSaves = failedSaves.filter(function (f) {
+      if (!key || f.key !== key) return true;
+      if (form) f.skipLinks = true;
+      var left = null;
+      Object.keys(f.values || {}).forEach(function (k) {
+        if (!values || !(k in values)) { left = left || {}; left[k] = f.values[k]; }
+      });
+      f.values = left;
+      return !!left;
+    });
+  }
+  // Tries the failed ones again, oldest first.
+  var retrying = false;
+  function retryFailed() {
+    if (retrying || !failedSaves.length) return;
+    retrying = true;
+    var failure = null;
+    rowSaves = rowSaves.then(function () {
+      return failedSaves.slice().reduce(function (before, f) {
+        return before.then(function () {
+          if (failedSaves.indexOf(f) === -1) return; // replaced by a newer save
+          // If its form is open again, that has to show the new values.
+          var form = f.key && openForm && openForm.key === f.key && !formUnsaved() ? openForm : null;
+          return f.send(f.values, f.skipLinks).then(function () {
+            failedSaves = failedSaves.filter(function (x) { return x !== f; });
+            if (form && openForm === form) form.reopen(form.item);
+          }, function (err) {
+            if (f.key && err.status === 404) failedSaves = failedSaves.filter(function (x) { return x !== f; }); // deleted since
+            else failure = '“' + f.name + '”: ' + err.message;
+          });
+        });
+      }, Promise.resolve());
+    }).then(whenReleased).then(function () {
+      retrying = false;
+      rebuildIndexes();
+      computeRange();
+      render();
+      updateSaveStatus();
+      if (failure) showToast('Couldn\'t save ' + failure); else showToast('All changes saved', true);
+    });
+  }
+  // Redone after every click and keystroke, once whatever it did has happened.
+  var statusTimer = null;
+  function updateSaveStatus() {
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(function () {
+      var text = document.getElementById('board-save-status'), n = failedSaves.length;
+      var saving = savesRunning > 0 || retrying;
+      var unsaved = formUnsaved() || !!newProjectDraft || !!(popup && popup.unsaved && popup.unsaved());
+      var message = saving ? 'Saving…'
+        : n ? '⚠ ' + n + ' change' + (n === 1 ? '' : 's') + ' couldn\'t be saved'
+        : unsaved ? 'Unsaved changes' : 'All changes saved';
+      if (text.textContent !== message) text.textContent = message;
+      text.className = 'board-save-status' + (saving ? '' : n ? ' failed' : unsaved ? ' unsaved' : '');
+      text.title = failedSaves.map(function (f) { return f.name; }).join(', ');
+      document.getElementById('board-save-all').disabled = saving || !(n || unsaved);
+      document.getElementById('board-discard-failed').hidden = saving || !n;
+    }, 0);
+  }
+  ['input', 'change', 'click', 'keyup'].forEach(function (type) { document.addEventListener(type, updateSaveStatus); });
+  // An open form or popup has already saved itself by now, because this button
+  // is outside it. That leaves what failed, and a half-entered new project.
+  document.getElementById('board-save-all').onclick = function () {
+    if (popup && popup.leave) { popup.leave(); closePopup(); } // reached by keyboard
+    retryFailed();
+    addDraftProject();
+  };
+  document.getElementById('board-discard-failed').onclick = function (e) {
+    var dropping = failedSaves.slice();
+    openConfirmPopup(e.currentTarget.getBoundingClientRect(), {
+      title: 'Discard ' + (dropping.length === 1 ? 'this change' : 'these changes') + '?',
+      lines: dropping.map(function (f) { return [f.name, '']; }),
+      hint: 'What was last saved is kept.',
+      action: 'Discard',
+      danger: true,
+      onConfirm: function () {
+        failedSaves = failedSaves.filter(function (f) { return dropping.indexOf(f) === -1; });
+        updateSaveStatus();
+        return Promise.resolve();
+      },
+    });
+  };
 
   // Redrawing the board between a mouse press and its release would swallow the
   // click, so redraws after a save wait for the release. Passes `value` along.
@@ -2287,6 +2407,7 @@
     foot.appendChild(saveBtn);
 
     var form = openForm = {
+      key: formKey('task', t.id),
       item: t,
       errorBox: errorBox,
       refresh: refreshMoneyCheck,
@@ -2325,11 +2446,12 @@
       },
       // The task first, then its relationships. `ok` is false if one of those
       // was refused: it's been put back, with the reason under its list.
-      send: function (values) {
+      send: function (values, skipLinks) {
         var saving = isNew ? Api.createTask(values) : (values ? Api.updateTask(t.id, values) : Promise.resolve(t));
         return saving.then(function (saved) {
           if (isNew) tasks.push(saved); else Object.assign(t, saved);
           rebuildIndexes();
+          if (skipLinks) return { saved: saved, ok: true };
           return Promise.all([saveDependencyChanges(saved.id), saveTransitionChanges(saved.id)]).then(function (oks) {
             return { saved: saved, ok: oks[0] && oks[1] };
           });
@@ -2492,7 +2614,7 @@
     closePopup();
   }
 
-  // opts: title, name, types ([value, label, symbol, color] list), type,
+  // opts: key (of the item being edited, for keepFailed), title, name, types ([value, label, symbol, color] list), type,
   // date (null = no date field), hint(type) (null = none), submitLabel,
   // nameRequired, onSubmit(values) -> Promise, unsaved(values) = whether
   // there's something to save when it's clicked away, extras [{label, danger,
@@ -2571,6 +2693,7 @@
     };
     form.onkeydown = function (e) { if (e.key === 'Escape' && !e.isComposing) closePopup(); };
     // Saves without the button. The popup is on its way out, so toasts report it.
+    form.unsaved = function () { return !form.dataset.busy && opts.unsaved(values()); };
     form.leave = function () {
       var v = values();
       if (form.dataset.busy || !opts.unsaved(v)) return;
@@ -2578,6 +2701,7 @@
       form.dataset.busy = '1';
       opts.onSubmit(v).then(function () { showToast('Saved “' + v.name + '”', true); }, function (err) {
         delete form.dataset.busy;
+        keepFailed(opts.key || null, v.name, v, opts.onSubmit);
         showToast('Couldn\'t save “' + v.name + '”: ' + err.message);
       });
     };
@@ -2795,6 +2919,7 @@
     if (!canEdit[m.project]) return;
     function refresh() { rebuildIndexes(); computeRange(); render(); }
     openPopup(at, {
+      key: 'marker' + m.id,
       title: MARKER_TYPES[m.marker_type].label + ' on “' + markerOwner(m).name + '”',
       name: m.description,
       types: markerTypeOptions(),
@@ -2808,7 +2933,7 @@
         var before = { marker_type: m.marker_type, on_date: m.on_date, description: m.description };
         Object.assign(m, values);
         return Api.updateMarker(m.id, values).then(whenReleased)
-          .then(function (saved) { Object.assign(m, saved); refresh(); }, function (err) { Object.assign(m, before); throw err; });
+          .then(function (saved) { Object.assign(m, saved); dropFailed('marker' + m.id, v); refresh(); }, function (err) { Object.assign(m, before); throw err; });
       },
       extras: [{ label: 'Delete', danger: true, onClick: function () {
         return Api.deleteMarker(m.id).then(function () {
@@ -2941,6 +3066,7 @@
     foot.appendChild(saveBtn);
 
     openForm = {
+      key: formKey('project', p.id),
       item: p,
       errorBox: errorBox,
       refresh: function () { refreshDateCheck(); refreshMoneyCheck(); },

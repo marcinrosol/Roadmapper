@@ -40,6 +40,11 @@
   padding: 12px 20px; border-bottom: 1px solid var(--line-strong);
   background: var(--panel); flex-shrink: 0;
 }
+.board-save-status { font-size: 12.5px; color: var(--ink-soft); white-space: nowrap; }
+.board-save-status.unsaved { color: var(--ink); font-weight: 600; }
+.board-save-status.failed { color: var(--risk); font-weight: 600; }
+.board-discard { background: none; border: none; font: inherit; font-size: 12.5px; color: var(--ink-soft); text-decoration: underline; cursor: pointer; padding: 2px 4px; }
+#board-save-all:disabled { opacity: 0.4; cursor: default; }
 .board-crumbs { margin-left: 145px; /* set in from the edge so it stands out */ display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft); }
 .board-crumbs button { background: none; border: none; font: inherit; color: var(--ink-soft); cursor: pointer; padding: 2px 4px; }
 .board-crumbs button:hover { color: var(--ink); text-decoration: underline; }
