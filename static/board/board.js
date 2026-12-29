@@ -576,7 +576,7 @@
     statusFilter: 'all',
     showCritical: false,
     pxPerDay: 22,
-    zoomFit: viewOnly, // zoomed all the way out: keeps everything in view as sizes and dates change
+    zoomFit: viewOnly, // zoomed to where everything just fits: keeps everything in view as sizes and dates change
     markerSort: 'date',
     collapseLevel: 0,
   };
@@ -627,11 +627,19 @@
     mn = addDays(mn, -14);
     mx = addDays(mx, 21);
     var totalDays = dayDiff(mn, mx);
-    // The furthest you can zoom out is where all of it just fits in the pane.
-    var paneWidth = document.getElementById('board-timeline-scroll').clientWidth;
-    var fit = Math.min(Math.max(paneWidth - 1, 100) / totalDays, MAX_ZOOM);
-    state.pxPerDay = state.zoomFit ? fit : Math.max(state.pxPerDay, fit);
-    state.range = { start: mn, end: mx, totalDays: totalDays, totalWidth: totalDays * state.pxPerDay, fitZoom: fit };
+    // fit = where all of it just fits in the pane. You can zoom out to a quarter
+    // of that, but not so far that quarters have no room for their names.
+    var paneWidth = Math.max(document.getElementById('board-timeline-scroll').clientWidth - 1, 100);
+    var fit = Math.min(paneWidth / totalDays, MAX_ZOOM);
+    var least = Math.min(fit, Math.max(fit / 4, 0.27));
+    state.pxPerDay = state.zoomFit ? fit : Math.max(state.pxPerDay, least);
+    // Zoomed out past fitting, the pane fills up with more time on both sides.
+    var spare = Math.ceil(paneWidth / state.pxPerDay - totalDays - 0.001);
+    if (spare > 0) {
+      mn = addDays(mn, -Math.floor(spare / 2));
+      mx = addDays(mx, Math.ceil(spare / 2));
+    }
+    state.range = { start: mn, end: mx, totalWidth: Math.max(totalDays * state.pxPerDay, paneWidth), fitZoom: fit, minZoom: least };
   }
   // Pixel x-offset of date d within the timeline, relative to state.range.start.
   function xFor(d) { return dayDiff(state.range.start, d) * state.pxPerDay; }
@@ -989,12 +997,15 @@
     if (!viewOnly) bindExportLinks();
 
     var zoomSlider = document.getElementById('board-zoom-slider');
-    zoomSlider.min = state.range.fitZoom; // all the way left = everything fits
+    // Logarithmic, so that moving it any distance zooms by the same factor.
+    zoomSlider.min = Math.log(state.range.minZoom);
+    zoomSlider.max = Math.log(MAX_ZOOM);
     zoomSlider.step = 'any';
-    zoomSlider.value = state.pxPerDay;
-    zoomSlider.oninput = function () { zoomTo(parseFloat(zoomSlider.value)); };
-    document.getElementById('board-zoom-in').onclick = function () { zoomTo(state.pxPerDay * 1.25); };
-    document.getElementById('board-zoom-out').onclick = function () { zoomTo(state.pxPerDay / 1.25); };
+    zoomSlider.value = Math.log(state.pxPerDay);
+    zoomSlider.title = state.zoomFit ? 'Everything fits' : '';
+    zoomSlider.oninput = function () { zoomTo(Math.exp(parseFloat(zoomSlider.value))); };
+    document.getElementById('board-zoom-in').onclick = function () { zoomStep(1.25); };
+    document.getElementById('board-zoom-out').onclick = function () { zoomStep(1 / 1.25); };
 
     document.getElementById('board-snapshot-btn').onclick = takeSnapshot;
   }
@@ -1029,30 +1040,36 @@
     }, 50);
   }
 
-  // Changes the horizontal zoom (pixels per day), between everything fitting
-  // in the pane (see computeRange) and MAX_ZOOM, while
-  // keeping the day currently centered in the viewport centered after the
-  // resize — computed by converting the current scroll center to a "day"
-  // under the old scale, then converting back under the new scale.
+  // Changes the horizontal zoom (pixels per day), within the limits of
+  // computeRange, keeping the day in the middle of the pane in the middle. Close
+  // to where everything just fits, it snaps to that.
   function zoomTo(px) {
-    px = Math.min(MAX_ZOOM, px);
-    state.zoomFit = px <= state.range.fitZoom + 0.001;
+    var fit = state.range.fitZoom;
+    state.zoomFit = Math.abs(px / fit - 1) < 0.04;
     var ts = document.getElementById('board-timeline-scroll');
-    var centerDay = state.range ? (ts.scrollLeft + ts.clientWidth / 2) / state.pxPerDay : 0;
-    state.pxPerDay = px;
+    var start = state.range.start;
+    var centerDay = (ts.scrollLeft + ts.clientWidth / 2) / state.pxPerDay; // counted from `start`
+    state.pxPerDay = Math.min(MAX_ZOOM, px);
     computeRange();
     render();
+    centerDay += dayDiff(state.range.start, start); // the range may start on another day now
     ts.scrollLeft = Math.max(0, centerDay * state.pxPerDay - ts.clientWidth / 2);
+  }
+  // The + and - buttons: these stop at where everything fits on their way past it.
+  function zoomStep(factor) {
+    var fit = state.range.fitZoom, px = state.pxPerDay * factor;
+    var passing = !state.zoomFit && (state.pxPerDay - fit) * (px - fit) < 0;
+    zoomTo(passing ? fit : px);
   }
 
   // The pane changes width with the window and when a form opens or closes. Redraws
-  // if that changes the zoom, i.e. when zoomed all the way out.
+  // if that changes the zoom or the dates shown, i.e. when everything fits.
   function onPaneResize() {
     if (!state.range) return; // nothing loaded yet
-    var before = state.pxPerDay, fitBefore = state.range.fitZoom;
+    var before = state.pxPerDay, widthBefore = state.range.totalWidth;
     computeRange();
-    if (state.pxPerDay !== before) render();
-    else if (state.range.fitZoom !== fitBefore) document.getElementById('board-zoom-slider').min = state.range.fitZoom;
+    if (state.pxPerDay !== before || state.range.totalWidth !== widthBefore) render();
+    else document.getElementById('board-zoom-slider').min = Math.log(state.range.minZoom);
   }
 
   // Renders the stat strip (money, at-risk counts etc.) and legend
