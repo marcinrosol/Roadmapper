@@ -69,6 +69,9 @@ above and use `docker compose up -d`. Don't run both, since they share port
 ### 3. Environment variables
 
 ```bash
+# Windows (Command Prompt)
+copy .env.example .env
+# macOS/Linux
 cp .env.example .env
 ```
 
