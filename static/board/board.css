@@ -98,6 +98,8 @@
 .board-stat .l { font-size: 10.5px; color: var(--ink-soft); text-transform: uppercase; letter-spacing: 0.5px; }
 .board-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 14px; margin-left: auto; font-size: 11px; color: var(--ink-soft); }
 .board-legend .item { display: flex; align-items: center; gap: 5px; }
+.board-legend .kinds { flex: 0 0 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px 14px; margin-top: 6px; }
+.board-legend .funding-swatch { width: 28px; height: 14px; }
 .board-dot { width: 8px; height: 8px; border-radius: 1px; display: inline-block; }
 
 /* ---------- Board ---------- */

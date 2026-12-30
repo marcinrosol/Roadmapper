@@ -1155,7 +1155,8 @@
   }
   function stat(n, l) { return '<div class="board-stat"><div class="n mono">' + n + '</div><div class="l">' + l + '</div></div>'; } // one number+label tile in the stat strip
   // Legend HTML for the stat strip: status color key + marker symbol key,
-  // plus a critical-path entry only when that highlight is actually active.
+  // plus a critical-path entry only when that highlight is actually active,
+  // and on a line of its own what the bars look like for each type of funding.
   function legendHTML() {
     var crit = (state.showCritical && state.view !== 'portfolio') ?
       '<span class="item"><span class="board-dot" style="background:var(--critical)"></span>Critical path</span>' : '';
@@ -1168,6 +1169,9 @@
       '<span class="item"><span style="color:' + MARKER_TYPES.decision_point.color + '">' + MARKER_TYPES.decision_point.symbol + '</span> Decision point</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.demonstration.color + '">' + MARKER_TYPES.demonstration.symbol + '</span> Demonstration</span>' +
       crit +
+      '<div class="kinds"><span>Funding on the bars:</span>' + ['obligated', 'allocated', 'unfunded', 'leveraged'].map(function (kind) {
+        return '<span class="item"><span class="funding-swatch"><span class="funding ' + kind + '"></span></span>' + FUNDING_LABEL[kind] + '</span>';
+      }).join('') + '</div>' +
       '</div>';
   }
 
