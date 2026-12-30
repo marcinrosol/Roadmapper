@@ -5,7 +5,7 @@
      getComputedColor()) so SVG stroke colors match this palette even though
      SVG attributes can't use var() directly. --ontrack/--risk/--complete are
      the canonical status colors referenced by both bar status-strips and the
-     legend/chips elsewhere in this file. */
+     chips elsewhere in this file. */
   --paper: #F6F7F5;
   --paper-alt: #EEF0ED;
   --ink: #1C2530;
