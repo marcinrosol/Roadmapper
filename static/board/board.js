@@ -1154,16 +1154,13 @@
       (overCount ? '<button type="button" class="roll-up-all" id="board-roll-up-all">⚠ ' + overCount + ' funding warning' + (overCount === 1 ? '' : 's') + ' · Roll up</button>' : '') + '</div>';
   }
   function stat(n, l) { return '<div class="board-stat"><div class="n mono">' + n + '</div><div class="l">' + l + '</div></div>'; } // one number+label tile in the stat strip
-  // Legend HTML for the stat strip: status color key + marker symbol key,
+  // Legend HTML for the stat strip: marker symbol key,
   // plus a critical-path entry only when that highlight is actually active,
   // and on a line of its own what the bars look like for each type of funding.
   function legendHTML() {
     var crit = (state.showCritical && state.view !== 'portfolio') ?
       '<span class="item"><span class="board-dot" style="background:var(--critical)"></span>Critical path</span>' : '';
     return '<div class="board-legend">' +
-      '<span class="item"><span class="board-dot" style="background:var(--ontrack)"></span>On track</span>' +
-      '<span class="item"><span class="board-dot" style="background:var(--risk)"></span>At risk</span>' +
-      '<span class="item"><span class="board-dot" style="background:var(--complete)"></span>Complete</span>' +
       '<span class="item">' + MARKER_TYPES.milestone.symbol + ' Milestone</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.key_event.color + '">' + MARKER_TYPES.key_event.symbol + '</span> Key event</span>' +
       '<span class="item"><span style="color:' + MARKER_TYPES.decision_point.color + '">' + MARKER_TYPES.decision_point.symbol + '</span> Decision point</span>' +
